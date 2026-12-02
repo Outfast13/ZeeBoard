@@ -1,7 +1,6 @@
 package com.zeeboard.app.data
 
 import androidx.room.Entity
-import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class ClipboardTier {
@@ -10,13 +9,7 @@ enum class ClipboardTier {
     SAVED_VAULT
 }
 
-@Entity(
-    tableName = "typing_history",
-    indices = [
-        Index(value = ["sessionId"]),
-        Index(value = ["timestamp"])
-    ]
-)
+@Entity(tableName = "typing_history")
 data class TypingHistoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sessionId: String,
@@ -28,10 +21,7 @@ data class TypingHistoryEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
-@Entity(
-    tableName = "deleted_text_vault",
-    indices = [Index(value = ["timestamp"])]
-)
+@Entity(tableName = "deleted_text_vault")
 data class DeletedTextEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val packageName: String,
@@ -41,13 +31,7 @@ data class DeletedTextEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
-@Entity(
-    tableName = "clipboard_items",
-    indices = [
-        Index(value = ["tier"]),
-        Index(value = ["timestamp"])
-    ]
-)
+@Entity(tableName = "clipboard_items")
 data class ClipboardItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val text: String,

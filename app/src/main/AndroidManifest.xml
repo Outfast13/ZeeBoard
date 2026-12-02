@@ -20,6 +20,7 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.Zeeboard">
 
+        <!-- Companion App Activity -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -30,6 +31,7 @@
             </intent-filter>
         </activity>
 
+        <!-- Zeeboard Input Method Service (Zero Accessibility Required) -->
         <service
             android:name=".ime.ZeeboardImeService"
             android:exported="true"

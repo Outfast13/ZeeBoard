@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zeeboard</string>
-    <string name="ime_name">Zeeboard</string>
-    <string name="ime_subtype_en">English (QWERTY)</string>
+    <string name="ime_name">Zeeboard Keyboard</string>
 </resources>

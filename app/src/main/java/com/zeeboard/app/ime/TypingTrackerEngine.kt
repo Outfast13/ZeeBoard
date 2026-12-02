@@ -140,6 +140,7 @@ class TypingTrackerEngine(
         active50sLoopJob = scope.launch {
             while (isActive) {
                 delay(50_000L)
+                // Save after 50 seconds ONLY if there has been a change in text
                 if (!isPaused && hasUnsavedChangesSince50sTick) {
                     commitSnapshotIfChanged("ACTIVE_50S")
                     hasUnsavedChangesSince50sTick = false

@@ -28,8 +28,8 @@ abstract class ZeeboardDatabase : RoomDatabase() {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ZeeboardDatabase::class.java,
-                    "zeeboard_local.db"
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                    "zeeboard.db"
+                ).build().also { INSTANCE = it }
             }
         }
     }

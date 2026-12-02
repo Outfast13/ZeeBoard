@@ -441,7 +441,7 @@ private fun QwertyKeyGrid(
     val row3 = when (layer) {
         KeyLayer.ALPHA -> listOf("z", "x", "c", "v", "b", "n", "m")
         KeyLayer.SYMBOLS -> listOf("%", "^", "=", "{", "}", "[", "]")
-        KeyLayer.SYMBOLS_ALT -> listOf("\\", "©", "®", "™", "✓", "<", ">")
+        KeyLayer.SYMBOLS_ALT -> listOf("\", "©", "®", "™", "✓", "<", ">")
     }
 
     val scope = rememberCoroutineScope()
@@ -519,7 +519,7 @@ private fun QwertyKeyGrid(
             }
             val shiftLabel = when (layer) {
                 KeyLayer.ALPHA -> ""
-                KeyLayer.SYMBOLS -> "=\\<"
+                KeyLayer.SYMBOLS -> "=\<"
                 KeyLayer.SYMBOLS_ALT -> "?123"
             }
 
