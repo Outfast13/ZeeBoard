@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore by preferencesDataStore(name = "zeeboard_theme_prefs")
 
 enum class ThemePreset(val displayName: String) {
-    GBOARD_DARK("Gboard Dark Clone"),
-    GBOARD_LIGHT("Gboard Light Clone"),
+    GBOARD_DARK("Gboard Dark"),
+    GBOARD_LIGHT("Gboard Light"),
     AMOLED_BLACK("AMOLED Pitch Black"),
     SLATE_MINIMAL("Slate Minimalist"),
     CUSTOM("Custom Theme Studio")
@@ -24,9 +24,9 @@ enum class ThemePreset(val displayName: String) {
 data class KeyboardThemeConfig(
     val preset: ThemePreset = ThemePreset.GBOARD_DARK,
     val backgroundColor: Color = Color(0xFF1B1C1E),
-    val keyFillColor: Color = Color(0xFF2D2F33),
+    val keyFillColor: Color = Color(0xFF2E3034),
     val specialKeyFillColor: Color = Color(0xFF232528),
-    val keyTextColor: Color = Color(0xFFE3E3E6),
+    val keyTextColor: Color = Color(0xFFE8EAED),
     val accentColor: Color = Color(0xFF8AB4F8),
     val keyCornerRadiusDp: Float = 8f,
     val showKeyBorders: Boolean = false,
@@ -86,26 +86,28 @@ fun presetToConfig(preset: ThemePreset, custom: KeyboardThemeConfig): KeyboardTh
 class ThemePreferences(private val context: Context) {
     private object Keys {
         val PRESET = stringPreferencesKey("theme_preset")
-        val BG_COLOR = longPreferencesKey("custom_bg_color")
-        val KEY_COLOR = longPreferencesKey("custom_key_color")
-        val SPECIAL_KEY_COLOR = longPreferencesKey("custom_special_key_color")
-        val TEXT_COLOR = longPreferencesKey("custom_text_color")
-        val ACCENT_COLOR = longPreferencesKey("custom_accent_color")
+        val BG_COLOR = longPreferencesKey("custom_bg_color_v2")
+        val KEY_COLOR = longPreferencesKey("custom_key_color_v2")
+        val SPECIAL_KEY_COLOR = longPreferencesKey("custom_special_key_color_v2")
+        val TEXT_COLOR = longPreferencesKey("custom_text_color_v2")
+        val ACCENT_COLOR = longPreferencesKey("custom_accent_color_v2")
         val CORNER_RADIUS = floatPreferencesKey("custom_corner_radius")
         val SHOW_BORDERS = booleanPreferencesKey("custom_show_borders")
         val SHOW_NUMBER_ROW = booleanPreferencesKey("show_number_row")
     }
+
+    private fun packed(argb: Long): Long = Color(argb).value.toLong()
 
     val themeFlow: Flow<KeyboardThemeConfig> = context.dataStore.data.map { prefs ->
         val presetName = prefs[Keys.PRESET] ?: ThemePreset.GBOARD_DARK.name
         val preset = runCatching { ThemePreset.valueOf(presetName) }.getOrDefault(ThemePreset.GBOARD_DARK)
         val custom = KeyboardThemeConfig(
             preset = preset,
-            backgroundColor = Color((prefs[Keys.BG_COLOR] ?: 0xFF1B1C1E).toULong()),
-            keyFillColor = Color((prefs[Keys.KEY_COLOR] ?: 0xFF2E3034).toULong()),
-            specialKeyFillColor = Color((prefs[Keys.SPECIAL_KEY_COLOR] ?: 0xFF232528).toULong()),
-            keyTextColor = Color((prefs[Keys.TEXT_COLOR] ?: 0xFFE8EAED).toULong()),
-            accentColor = Color((prefs[Keys.ACCENT_COLOR] ?: 0xFF8AB4F8).toULong()),
+            backgroundColor = Color((prefs[Keys.BG_COLOR] ?: packed(0xFF1B1C1E)).toULong()),
+            keyFillColor = Color((prefs[Keys.KEY_COLOR] ?: packed(0xFF2E3034)).toULong()),
+            specialKeyFillColor = Color((prefs[Keys.SPECIAL_KEY_COLOR] ?: packed(0xFF232528)).toULong()),
+            keyTextColor = Color((prefs[Keys.TEXT_COLOR] ?: packed(0xFFE8EAED)).toULong()),
+            accentColor = Color((prefs[Keys.ACCENT_COLOR] ?: packed(0xFF8AB4F8)).toULong()),
             keyCornerRadiusDp = prefs[Keys.CORNER_RADIUS] ?: 8f,
             showKeyBorders = prefs[Keys.SHOW_BORDERS] ?: false,
             showNumberRow = prefs[Keys.SHOW_NUMBER_ROW] ?: true

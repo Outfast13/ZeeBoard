@@ -12,7 +12,7 @@ interface TypingHistoryDao {
     suspend fun insert(entry: TypingHistoryEntity): Long
 
     @Query("SELECT * FROM typing_history ORDER BY timestamp DESC LIMIT :limit")
-    fun observeRecent(limit: Int = 500): Flow<List<TypingHistoryEntity>>
+    fun observeRecent(limit: Int = 50): Flow<List<TypingHistoryEntity>>
 
     @Query("SELECT * FROM typing_history WHERE sessionId = :sessionId ORDER BY timestamp ASC")
     fun observeSessionTimeline(sessionId: String): Flow<List<TypingHistoryEntity>>
@@ -37,6 +37,9 @@ interface TypingHistoryDao {
 interface DeletedTextDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entry: DeletedTextEntity): Long
+
+    @Query("SELECT * FROM deleted_text_vault ORDER BY timestamp DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 50): Flow<List<DeletedTextEntity>>
 
     @Query("""
         SELECT * FROM deleted_text_vault 

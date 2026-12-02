@@ -16,50 +16,95 @@ class TypingTrackerEngine(
     private var currentSessionId: String = UUID.randomUUID().toString()
     private var activePackage: String = ""
     private var activeAppLabel: String = ""
-    private var isPausedOrIncognito: Boolean = false
+    private var isPasswordField: Boolean = false
+    private var isUserIncognito: Boolean = false
+
+    private val isPaused: Boolean
+        get() = isPasswordField || isUserIncognito
 
     private var lastObservedText: String = ""
     private var lastSavedHash: Int = 0
     private var hasUnsavedChangesSince50sTick: Boolean = false
+    private var suppressDeletionUntilMs: Long = 0L
+
+    private var burstBaselineText: String = ""
+    private var burstAccumulatedDrop: Int = 0
+    private var burstResetJob: Job? = null
 
     private var idleJob: Job? = null
     private var active50sLoopJob: Job? = null
 
-    fun startSession(packageName: String, appLabel: String, isPasswordOrIncognito: Boolean, initialText: String) {
+    fun startSession(
+        packageName: String,
+        appLabel: String,
+        isPassword: Boolean,
+        isIncognito: Boolean,
+        initialText: String
+    ) {
         flushSessionEnd()
         currentSessionId = UUID.randomUUID().toString()
         activePackage = packageName
         activeAppLabel = appLabel
-        isPausedOrIncognito = isPasswordOrIncognito
+        isPasswordField = isPassword
+        isUserIncognito = isIncognito
         lastObservedText = initialText
         lastSavedHash = initialText.hashCode()
         hasUnsavedChangesSince50sTick = false
+        burstBaselineText = initialText
+        burstAccumulatedDrop = 0
+        burstResetJob?.cancel()
 
         start50SecondCheckpointLoop()
     }
 
-    fun setIncognito(incognito: Boolean) {
-        isPausedOrIncognito = incognito
+    fun setIncognito(incognito: Boolean, currentFieldText: String? = null) {
+        isUserIncognito = incognito
+        if (!incognito && currentFieldText != null) {
+            lastObservedText = currentFieldText
+            lastSavedHash = currentFieldText.hashCode()
+            burstBaselineText = currentFieldText
+            burstAccumulatedDrop = 0
+        }
     }
 
-    fun onTextChanged(newText: String) {
-        if (isPausedOrIncognito) return
+    fun markSendAction() {
+        suppressDeletionUntilMs = System.currentTimeMillis() + 1200L
+        burstAccumulatedDrop = 0
+        burstResetJob?.cancel()
+    }
+
+    fun onTextChanged(newText: String?) {
+        if (newText == null || isPaused) return
         if (newText == lastObservedText) return
 
+        val now = System.currentTimeMillis()
         val charDrop = lastObservedText.length - newText.length
-        if (charDrop >= 10 && lastObservedText.isNotBlank()) {
-            val deletedPortion = extractDeletedDifference(lastObservedText, newText)
-            if (deletedPortion.isNotBlank()) {
-                onLargeDeletionDetected(deletedPortion)
-                scope.launch {
-                    repository.recordDeletedText(
-                        packageName = activePackage,
-                        appLabel = activeAppLabel,
-                        deletedText = deletedPortion,
-                        contextBefore = lastObservedText
-                    )
+
+        if (now > suppressDeletionUntilMs && charDrop > 0) {
+            if (burstAccumulatedDrop == 0) {
+                burstBaselineText = lastObservedText
+            }
+            burstAccumulatedDrop += charDrop
+            burstResetJob?.cancel()
+
+            if (charDrop >= 10) {
+                recordDeletionChunk(lastObservedText, newText)
+                burstAccumulatedDrop = 0
+            } else {
+                val latestText = newText
+                val baseline = burstBaselineText
+                val totalDrop = burstAccumulatedDrop
+                burstResetJob = scope.launch {
+                    delay(750L)
+                    if (totalDrop >= 10 && baseline.length - latestText.length >= 10) {
+                        recordDeletionChunk(baseline, latestText)
+                    }
+                    burstAccumulatedDrop = 0
                 }
             }
+        } else if (charDrop <= 0) {
+            burstAccumulatedDrop = 0
+            burstResetJob?.cancel()
         }
 
         lastObservedText = newText
@@ -72,13 +117,30 @@ class TypingTrackerEngine(
         }
     }
 
+    private fun recordDeletionChunk(oldText: String, newText: String) {
+        if (oldText.isBlank()) return
+        val deletedPortion = extractDeletedDifference(oldText, newText)
+        if (deletedPortion.isNotBlank()) {
+            onLargeDeletionDetected(deletedPortion)
+            val pkg = activePackage
+            val label = activeAppLabel
+            scope.launch {
+                repository.recordDeletedText(
+                    packageName = pkg,
+                    appLabel = label,
+                    deletedText = deletedPortion,
+                    contextBefore = oldText
+                )
+            }
+        }
+    }
+
     private fun start50SecondCheckpointLoop() {
         active50sLoopJob?.cancel()
         active50sLoopJob = scope.launch {
             while (isActive) {
                 delay(50_000L)
-                // Save after 50 seconds ONLY if there has been a change in text
-                if (!isPausedOrIncognito && hasUnsavedChangesSince50sTick) {
+                if (!isPaused && hasUnsavedChangesSince50sTick) {
                     commitSnapshotIfChanged("ACTIVE_50S")
                     hasUnsavedChangesSince50sTick = false
                 }
@@ -89,7 +151,8 @@ class TypingTrackerEngine(
     fun flushSessionEnd() {
         idleJob?.cancel()
         active50sLoopJob?.cancel()
-        if (!isPausedOrIncognito && lastObservedText.isNotBlank()) {
+        burstResetJob?.cancel()
+        if (!isPaused && lastObservedText.isNotBlank()) {
             val textToSave = lastObservedText
             val hash = textToSave.hashCode()
             if (hash != lastSavedHash) {

@@ -1,11 +1,11 @@
 package com.zeeboard.app.ime
 
+import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -24,14 +25,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCapslock
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
@@ -40,7 +46,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,9 +54,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +73,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private enum class KeyboardPanel {
     KEYS,
@@ -76,7 +84,8 @@ private enum class KeyboardPanel {
 
 private enum class KeyLayer {
     ALPHA,
-    SYMBOLS
+    SYMBOLS,
+    SYMBOLS_ALT
 }
 
 @Composable
@@ -87,6 +96,7 @@ fun ZeeboardKeyboardView(
     clipboardItems: List<ClipboardItemEntity>,
     quickRestoreDeleted: String?,
     isIncognito: Boolean,
+    imeAction: Int = EditorInfo.IME_ACTION_NONE,
     onToggleIncognito: () -> Unit,
     onDismissQuickRestore: () -> Unit,
     onCommitText: (String) -> Unit,
@@ -114,7 +124,7 @@ fun ZeeboardKeyboardView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .height(44.dp)
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -122,6 +132,7 @@ fun ZeeboardKeyboardView(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ToolbarTabButton(
                     icon = Icons.Default.Keyboard,
+                    contentDescription = "Keyboard",
                     selected = activePanel == KeyboardPanel.KEYS,
                     accent = theme.accentColor,
                     tint = theme.keyTextColor,
@@ -129,6 +140,7 @@ fun ZeeboardKeyboardView(
                 )
                 ToolbarTabButton(
                     icon = Icons.Default.History,
+                    contentDescription = "Typing History",
                     selected = activePanel == KeyboardPanel.HISTORY,
                     accent = theme.accentColor,
                     tint = theme.keyTextColor,
@@ -138,6 +150,7 @@ fun ZeeboardKeyboardView(
                 )
                 ToolbarTabButton(
                     icon = Icons.Default.DeleteSweep,
+                    contentDescription = "Deleted Vault",
                     selected = activePanel == KeyboardPanel.DELETED,
                     accent = theme.accentColor,
                     tint = theme.keyTextColor,
@@ -147,6 +160,7 @@ fun ZeeboardKeyboardView(
                 )
                 ToolbarTabButton(
                     icon = Icons.Default.ContentPaste,
+                    contentDescription = "Clipboard",
                     selected = activePanel == KeyboardPanel.CLIPBOARD,
                     accent = theme.accentColor,
                     tint = theme.keyTextColor,
@@ -160,29 +174,58 @@ fun ZeeboardKeyboardView(
                 Surface(
                     shape = CircleShape,
                     color = theme.accentColor.copy(alpha = 0.2f),
-                    modifier = Modifier.clickable {
-                        onCommitText(quickRestoreDeleted)
-                        onDismissQuickRestore()
-                    }
+                    modifier = Modifier.widthIn(max = 128.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .clickable {
+                                onCommitText(quickRestoreDeleted)
+                                onDismissQuickRestore()
+                            }
+                            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Restore,
                             contentDescription = "Restore Deleted",
                             tint = theme.accentColor,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Restore (${quickRestoreDeleted.length})",
                             color = theme.accentColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss Restore",
+                            tint = theme.accentColor,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clickable(onClick = onDismissQuickRestore)
                         )
                     }
+                }
+            } else if (isIncognito) {
+                Surface(
+                    shape = CircleShape,
+                    color = theme.accentColor.copy(alpha = 0.18f),
+                    modifier = Modifier.clickable(onClick = onToggleIncognito)
+                ) {
+                    Text(
+                        text = "Paused",
+                        color = theme.accentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
             }
 
@@ -190,16 +233,16 @@ fun ZeeboardKeyboardView(
                 IconButton(onClick = onToggleIncognito, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Default.VisibilityOff,
-                        contentDescription = "Incognito Pause",
-                        tint = if (isIncognito) theme.accentColor else theme.keyTextColor.copy(alpha = 0.6f),
+                        contentDescription = if (isIncognito) "Resume Logging" else "Pause Logging",
+                        tint = if (isIncognito) theme.accentColor else theme.keyTextColor.copy(alpha = 0.65f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 IconButton(onClick = onOpenCompanionApp, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Default.Settings,
-                        contentDescription = "Zeeboard App",
-                        tint = theme.keyTextColor.copy(alpha = 0.7f),
+                        contentDescription = "Open Zeeboard App",
+                        tint = theme.keyTextColor.copy(alpha = 0.72f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -213,18 +256,25 @@ fun ZeeboardKeyboardView(
                     layer = keyLayer,
                     isShifted = isShifted || isCapsLock,
                     isCapsLock = isCapsLock,
+                    imeAction = imeAction,
                     onKeyPress = { char ->
                         onCommitText(char)
                         if (isShifted && !isCapsLock) isShifted = false
                     },
-                    onToggleShift = {
-                        if (isShifted) {
-                            isCapsLock = true
-                            isShifted = false
-                        } else if (isCapsLock) {
-                            isCapsLock = false
-                        } else {
-                            isShifted = true
+                    onToggleShiftOrAltSymbols = {
+                        when (keyLayer) {
+                            KeyLayer.ALPHA -> {
+                                if (isShifted) {
+                                    isCapsLock = true
+                                    isShifted = false
+                                } else if (isCapsLock) {
+                                    isCapsLock = false
+                                } else {
+                                    isShifted = true
+                                }
+                            }
+                            KeyLayer.SYMBOLS -> keyLayer = KeyLayer.SYMBOLS_ALT
+                            KeyLayer.SYMBOLS_ALT -> keyLayer = KeyLayer.SYMBOLS
                         }
                     },
                     onToggleLayer = {
@@ -239,14 +289,14 @@ fun ZeeboardKeyboardView(
 
             KeyboardPanel.HISTORY -> {
                 InKeyboardDrawerList(
-                    title = "Typing History (1.5s Idle & 50s Active)",
+                    title = "Typing History (${typingHistory.size})",
                     theme = theme,
                     isEmpty = typingHistory.isEmpty(),
-                    emptyText = "No typing history yet."
+                    emptyText = "No typing history saved yet."
                 ) {
-                    items(typingHistory.take(40), key = { it.id }) { item ->
+                    items(typingHistory, key = { it.id }) { item ->
                         HistoryRowCard(
-                            header = "${item.appLabel} • ${formatTime(item.timestamp)} • ${item.triggerReason}",
+                            header = "${item.appLabel} • ${formatTime(item.timestamp)}",
                             body = item.text,
                             theme = theme,
                             onInsert = { onCommitText(item.text) },
@@ -258,12 +308,12 @@ fun ZeeboardKeyboardView(
 
             KeyboardPanel.DELETED -> {
                 InKeyboardDrawerList(
-                    title = "Deleted Text Vault (Accidental Erasures)",
+                    title = "Deleted Vault (${deletedVault.size})",
                     theme = theme,
                     isEmpty = deletedVault.isEmpty(),
-                    emptyText = "No accidentally deleted chunks recorded."
+                    emptyText = "No large deletions recorded yet."
                 ) {
-                    items(deletedVault.take(40), key = { it.id }) { item ->
+                    items(deletedVault, key = { it.id }) { item ->
                         HistoryRowCard(
                             header = "${item.appLabel} • ${formatTime(item.timestamp)}",
                             body = item.deletedText,
@@ -277,7 +327,7 @@ fun ZeeboardKeyboardView(
 
             KeyboardPanel.CLIPBOARD -> {
                 InKeyboardDrawerList(
-                    title = "Clipboard (Pinned & Recent)",
+                    title = "Clipboard (${clipboardItems.size})",
                     theme = theme,
                     isEmpty = clipboardItems.isEmpty(),
                     emptyText = "Clipboard is empty."
@@ -310,7 +360,7 @@ fun ZeeboardKeyboardView(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.PushPin,
-                                        contentDescription = "Pin",
+                                        contentDescription = if (isPinned) "Unpin" else "Pin",
                                         tint = if (isPinned) theme.accentColor else theme.keyTextColor.copy(alpha = 0.5f),
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -321,7 +371,7 @@ fun ZeeboardKeyboardView(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Archive,
-                                        contentDescription = "Save to App Vault",
+                                        contentDescription = "Move to Saved Vault",
                                         tint = theme.keyTextColor.copy(alpha = 0.7f),
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -337,7 +387,8 @@ fun ZeeboardKeyboardView(
 
 @Composable
 private fun ToolbarTabButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
+    contentDescription: String,
     selected: Boolean,
     accent: Color,
     tint: Color,
@@ -345,7 +396,7 @@ private fun ToolbarTabButton(
 ) {
     Box(
         modifier = Modifier
-            .padding(horizontal = 3.dp)
+            .padding(horizontal = 2.dp)
             .size(34.dp)
             .clip(CircleShape)
             .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
@@ -354,7 +405,7 @@ private fun ToolbarTabButton(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = contentDescription,
             tint = if (selected) accent else tint.copy(alpha = 0.75f),
             modifier = Modifier.size(18.dp)
         )
@@ -367,8 +418,9 @@ private fun QwertyKeyGrid(
     layer: KeyLayer,
     isShifted: Boolean,
     isCapsLock: Boolean,
+    imeAction: Int,
     onKeyPress: (String) -> Unit,
-    onToggleShift: () -> Unit,
+    onToggleShiftOrAltSymbols: () -> Unit,
     onToggleLayer: () -> Unit,
     onBackspace: () -> Unit,
     onBackspaceWordSwipe: () -> Unit,
@@ -376,14 +428,26 @@ private fun QwertyKeyGrid(
     onEnter: () -> Unit
 ) {
     val numbers = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-    val row1 = if (layer == KeyLayer.ALPHA) listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
-               else listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
-    val row2 = if (layer == KeyLayer.ALPHA) listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
-               else listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`")
-    val row3 = if (layer == KeyLayer.ALPHA) listOf("z", "x", "c", "v", "b", "n", "m")
-               else listOf("%", "^", "=", "{", "}", "[", "]")
+    val row1 = when (layer) {
+        KeyLayer.ALPHA -> listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+        KeyLayer.SYMBOLS -> listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
+        KeyLayer.SYMBOLS_ALT -> listOf("~", "`", "|", "•", "√", "π", "÷", "×", "¶", "Δ")
+    }
+    val row2 = when (layer) {
+        KeyLayer.ALPHA -> listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
+        KeyLayer.SYMBOLS -> listOf("*", """, "'", ":", ";", "!", "?", "~", "`")
+        KeyLayer.SYMBOLS_ALT -> listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}")
+    }
+    val row3 = when (layer) {
+        KeyLayer.ALPHA -> listOf("z", "x", "c", "v", "b", "n", "m")
+        KeyLayer.SYMBOLS -> listOf("%", "^", "=", "{", "}", "[", "]")
+        KeyLayer.SYMBOLS_ALT -> listOf("\\", "©", "®", "™", "✓", "<", ">")
+    }
 
     val scope = rememberCoroutineScope()
+    val viewConfig = LocalViewConfiguration.current
+    val keyShape = RoundedCornerShape(theme.keyCornerRadiusDp.dp)
+    val borderColor = theme.keyTextColor.copy(alpha = 0.14f)
 
     Column(
         modifier = Modifier
@@ -448,14 +512,25 @@ private fun QwertyKeyGrid(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val shiftIcon = when {
+                layer != KeyLayer.ALPHA -> null
+                isCapsLock -> Icons.Default.KeyboardCapslock
+                else -> Icons.Default.KeyboardArrowUp
+            }
+            val shiftLabel = when (layer) {
+                KeyLayer.ALPHA -> ""
+                KeyLayer.SYMBOLS -> "=\\<"
+                KeyLayer.SYMBOLS_ALT -> "?123"
+            }
+
             FastKeyCap(
-                label = if (layer == KeyLayer.ALPHA) "" else "=\\<",
-                icon = if (layer == KeyLayer.ALPHA) Icons.Default.KeyboardCapslock else null,
+                label = shiftLabel,
+                icon = shiftIcon,
                 theme = theme,
                 isSpecial = true,
-                isHighlighted = isCapsLock || isShifted,
+                isHighlighted = layer == KeyLayer.ALPHA && (isCapsLock || isShifted),
                 modifier = Modifier.weight(1.35f),
-                onDown = onToggleShift
+                onDown = onToggleShiftOrAltSymbols
             )
 
             row3.forEach { raw ->
@@ -470,43 +545,48 @@ private fun QwertyKeyGrid(
             }
 
             val haptics = LocalHapticFeedback.current
-            var backspaceDragAccum by remember { mutableFloatStateOf(0f) }
+            var backspacePressed by remember { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .weight(1.35f)
                     .height(46.dp)
-                    .clip(RoundedCornerShape(theme.keyCornerRadiusDp.dp))
-                    .background(theme.specialKeyFillColor)
+                    .clip(keyShape)
+                    .background(if (backspacePressed) theme.accentColor.copy(alpha = 0.25f) else theme.specialKeyFillColor)
+                    .then(if (theme.showKeyBorders) Modifier.border(1.dp, borderColor, keyShape) else Modifier)
                     .pointerInput(Unit) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            backspacePressed = true
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onBackspace()
+
+                            var isSwiping = false
+                            var swipeAccum = 0f
                             val repeatJob = scope.launch {
                                 delay(380L)
-                                while (true) {
+                                while (!isSwiping) {
                                     onBackspace()
                                     delay(55L)
                                 }
                             }
-                            do {
+
+                            while (true) {
                                 val event = awaitPointerEvent()
-                            } while (event.changes.any { it.pressed })
-                            repeatJob.cancel()
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { backspaceDragAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                backspaceDragAccum += dragAmount
-                                if (backspaceDragAccum < -45f) {
-                                    backspaceDragAccum = 0f
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val dx = change.position.x - change.previousPosition.x
+                                swipeAccum += dx
+                                if (swipeAccum < -45f) {
+                                    isSwiping = true
+                                    repeatJob.cancel()
+                                    swipeAccum = 0f
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onBackspaceWordSwipe()
                                 }
                             }
-                        )
+                            repeatJob.cancel()
+                            backspacePressed = false
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -539,37 +619,53 @@ private fun QwertyKeyGrid(
                 onDown = { onKeyPress(",") }
             )
 
-            var scrubAccum by remember { mutableFloatStateOf(0f) }
             val haptics = LocalHapticFeedback.current
+            var spacePressed by remember { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .weight(4.4f)
                     .height(46.dp)
-                    .clip(RoundedCornerShape(theme.keyCornerRadiusDp.dp))
-                    .background(theme.keyFillColor)
+                    .clip(keyShape)
+                    .background(if (spacePressed) theme.accentColor.copy(alpha = 0.2f) else theme.keyFillColor)
+                    .then(if (theme.showKeyBorders) Modifier.border(1.dp, borderColor, keyShape) else Modifier)
                     .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { scrubAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                scrubAccum += dragAmount
-                                val stepPx = 18f
-                                if (scrubAccum >= stepPx) {
+                        val touchSlop = viewConfig.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            spacePressed = true
+                            var totalDragX = 0f
+                            var scrubAccum = 0f
+                            var isScrubbing = false
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (!isScrubbing) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onKeyPress(" ")
+                                    }
+                                    break
+                                }
+                                val dx = change.position.x - change.previousPosition.x
+                                totalDragX += dx
+                                if (!isScrubbing && abs(totalDragX) > touchSlop) {
+                                    isScrubbing = true
+                                    scrubAccum = totalDragX
+                                } else if (isScrubbing) {
+                                    scrubAccum += dx
+                                }
+                                if (isScrubbing) {
+                                    val stepPx = 18f
                                     val steps = (scrubAccum / stepPx).toInt()
-                                    scrubAccum -= steps * stepPx
-                                    onCursorMove(steps)
-                                } else if (scrubAccum <= -stepPx) {
-                                    val steps = (scrubAccum / stepPx).toInt()
-                                    scrubAccum -= steps * stepPx
-                                    onCursorMove(steps)
+                                    if (steps != 0) {
+                                        scrubAccum -= steps * stepPx
+                                        onSpaceScrub(steps)
+                                    }
+                                    change.consume()
                                 }
                             }
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onKeyPress(" ")
+                            spacePressed = false
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -589,22 +685,30 @@ private fun QwertyKeyGrid(
                 onDown = { onKeyPress(".") }
             )
 
+            val enterIcon = when (imeAction) {
+                EditorInfo.IME_ACTION_SEARCH -> Icons.Default.Search
+                EditorInfo.IME_ACTION_SEND -> Icons.AutoMirrored.Filled.Send
+                EditorInfo.IME_ACTION_DONE -> Icons.Default.Done
+                else -> Icons.AutoMirrored.Filled.KeyboardReturn
+            }
             Box(
                 modifier = Modifier
                     .weight(1.5f)
                     .height(46.dp)
-                    .clip(RoundedCornerShape(theme.keyCornerRadiusDp.dp))
+                    .clip(keyShape)
                     .background(theme.accentColor)
-                    .pointerInput(Unit) {
+                    .then(if (theme.showKeyBorders) Modifier.border(1.dp, borderColor, keyShape) else Modifier)
+                    .pointerInput(imeAction) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onEnter()
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
+                    imageVector = enterIcon,
                     contentDescription = "Enter",
                     tint = theme.backgroundColor,
                     modifier = Modifier.size(20.dp)
@@ -622,11 +726,14 @@ private fun FastKeyCap(
     modifier: Modifier = Modifier,
     heightDp: Int = 46,
     isHighlighted: Boolean = false,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    icon: ImageVector? = null,
     onDown: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
+    var isPressed by remember { mutableStateOf(false) }
+
     val fill = when {
+        isPressed -> theme.accentColor.copy(alpha = 0.25f)
         isHighlighted -> theme.accentColor.copy(alpha = 0.3f)
         isSpecial -> theme.specialKeyFillColor
         else -> theme.keyFillColor
@@ -644,9 +751,16 @@ private fun FastKeyCap(
             )
             .pointerInput(label, isHighlighted) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onDown()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                    }
+                    isPressed = false
                 }
             },
         contentAlignment = Alignment.Center
@@ -654,7 +768,7 @@ private fun FastKeyCap(
         if (icon != null) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = label.ifEmpty { null },
                 tint = if (isHighlighted) theme.accentColor else theme.keyTextColor,
                 modifier = Modifier.size(20.dp)
             )
@@ -692,7 +806,7 @@ private fun InKeyboardDrawerList(
         )
         if (isEmpty) {
             Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text(text = emptyText, color = theme.keyTextColor.copy(alpha = 0.5f), fontSize = 13.sp)
+                Text(text = emptyText, color = theme.keyTextColor.copy(alpha = 0.55f), fontSize = 13.sp)
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), content = content)
@@ -733,7 +847,7 @@ private fun HistoryRowCard(
                 if (onReplace != null) {
                     Text(
                         text = "Replace",
-                        color = theme.keyTextColor.copy(alpha = 0.75f),
+                        color = theme.keyTextColor.copy(alpha = 0.78f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier

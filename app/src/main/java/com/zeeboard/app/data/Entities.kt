@@ -4,9 +4,18 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+enum class ClipboardTier {
+    RECENT,
+    PINNED,
+    SAVED_VAULT
+}
+
 @Entity(
     tableName = "typing_history",
-    indices = [Index(value = ["sessionId"]), Index(value = ["timestamp"]), Index(value = ["packageName"])]
+    indices = [
+        Index(value = ["sessionId"]),
+        Index(value = ["timestamp"])
+    ]
 )
 data class TypingHistoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -21,7 +30,7 @@ data class TypingHistoryEntity(
 
 @Entity(
     tableName = "deleted_text_vault",
-    indices = [Index(value = ["timestamp"]), Index(value = ["packageName"])]
+    indices = [Index(value = ["timestamp"])]
 )
 data class DeletedTextEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -32,15 +41,12 @@ data class DeletedTextEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
-enum class ClipboardTier {
-    RECENT,
-    PINNED,
-    SAVED_VAULT
-}
-
 @Entity(
     tableName = "clipboard_items",
-    indices = [Index(value = ["tier"]), Index(value = ["timestamp"])]
+    indices = [
+        Index(value = ["tier"]),
+        Index(value = ["timestamp"])
+    ]
 )
 data class ClipboardItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

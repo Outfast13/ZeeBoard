@@ -1,9 +1,11 @@
 package com.zeeboard.app.ime
 
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -11,6 +13,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -56,10 +59,18 @@ class ZeeboardImeService : InputMethodService(),
 
     private var lastDeletedQuickRestore by mutableStateOf<String?>(null)
     private var isIncognitoMode by mutableStateOf(false)
+    private var currentImeAction by mutableIntStateOf(EditorInfo.IME_ACTION_NONE)
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        val text = clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (!text.isNullOrBlank() && !isIncognitoMode) {
+        if (isIncognitoMode) return@OnPrimaryClipChangedListener
+        val clip = clipboardManager?.primaryClip ?: return@OnPrimaryClipChangedListener
+        if (clip.itemCount == 0) return@OnPrimaryClipChangedListener
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val isSensitive = clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+            if (isSensitive) return@OnPrimaryClipChangedListener
+        }
+        val text = clip.getItemAt(0)?.coerceToText(this)?.toString()
+        if (!text.isNullOrBlank()) {
             val app = application as ZeeboardApp
             serviceScope.launch {
                 app.repository.addClipboardClip(text)
@@ -81,6 +92,10 @@ class ZeeboardImeService : InputMethodService(),
             }
         )
 
+        serviceScope.launch {
+            app.repository.pruneOldRecentClips()
+        }
+
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
     }
@@ -94,15 +109,15 @@ class ZeeboardImeService : InputMethodService(),
         val app = application as ZeeboardApp
 
         return ComposeView(this).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setViewTreeLifecycleOwner(this@ZeeboardImeService)
             setViewTreeViewModelStoreOwner(this@ZeeboardImeService)
             setViewTreeSavedStateRegistryOwner(this@ZeeboardImeService)
 
             setContent {
                 val themeConfig by app.themePreferences.themeFlow.collectAsState(initial = KeyboardThemeConfig())
-                val typingHistory by app.repository.searchTypingHistory().collectAsState(initial = emptyList())
-                val deletedVault by app.repository.searchDeletedVault().collectAsState(initial = emptyList())
+                val typingHistory by app.repository.observeKeyboardHistory().collectAsState(initial = emptyList())
+                val deletedVault by app.repository.observeKeyboardDeleted().collectAsState(initial = emptyList())
                 val clipboardItems by app.repository.observeKeyboardClipboard().collectAsState(initial = emptyList())
 
                 ZeeboardKeyboardView(
@@ -112,9 +127,10 @@ class ZeeboardImeService : InputMethodService(),
                     clipboardItems = clipboardItems,
                     quickRestoreDeleted = lastDeletedQuickRestore,
                     isIncognito = isIncognitoMode,
+                    imeAction = currentImeAction,
                     onToggleIncognito = {
                         isIncognitoMode = !isIncognitoMode
-                        trackerEngine.setIncognito(isIncognitoMode)
+                        trackerEngine.setIncognito(isIncognitoMode, readCurrentFieldText())
                     },
                     onDismissQuickRestore = { lastDeletedQuickRestore = null },
                     onCommitText = { text -> commitAndTrack(text) },
@@ -147,25 +163,42 @@ class ZeeboardImeService : InputMethodService(),
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        if (!lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        }
+        if (!lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+
+        val noEnterAction = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
+        currentImeAction = if (noEnterAction) {
+            EditorInfo.IME_ACTION_NONE
+        } else {
+            (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        }
 
         val pkg = info?.packageName ?: "unknown"
         val appLabel = resolveAppLabel(pkg)
         val isPassword = isPasswordField(info)
-        val initialText = readCurrentFieldText()
+        val initialText = readCurrentFieldText() ?: ""
 
         trackerEngine.startSession(
             packageName = pkg,
             appLabel = appLabel,
-            isPasswordOrIncognito = isPassword || isIncognitoMode,
+            isPassword = isPassword,
+            isIncognito = isIncognitoMode,
             initialText = initialText
         )
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         trackerEngine.flushSessionEnd()
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        }
+        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        }
         super.onFinishInputView(finishingInput)
     }
 
@@ -184,8 +217,9 @@ class ZeeboardImeService : InputMethodService(),
     override fun onDestroy() {
         trackerEngine.flushSessionEnd()
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
         store.clear()
         serviceScope.cancel()
         super.onDestroy()
@@ -223,20 +257,36 @@ class ZeeboardImeService : InputMethodService(),
 
     private fun moveCursor(delta: Int) {
         val ic = currentInputConnection ?: return
-        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return
-        val newPos = (extracted.selectionEnd + delta).coerceIn(0, extracted.text.length)
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        if (extracted != null) {
+            val newPos = (extracted.selectionEnd + delta).coerceIn(0, extracted.text.length)
+            ic.setSelection(newPos, newPos)
+            return
+        }
+        val beforeLen = ic.getTextBeforeCursor(2000, 0)?.length ?: return
+        val afterLen = ic.getTextAfterCursor(2000, 0)?.length ?: 0
+        val newPos = (beforeLen + delta).coerceIn(0, beforeLen + afterLen)
         ic.setSelection(newPos, newPos)
     }
 
     private fun performEnterAction() {
-        trackerEngine.flushSessionEnd()
         val ic = currentInputConnection ?: return
-        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-        if (action != null && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+        val info = currentInputEditorInfo
+        val noEnterAction = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
+        val action = if (noEnterAction) {
+            EditorInfo.IME_ACTION_NONE
+        } else {
+            info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+        }
+
+        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            trackerEngine.markSendAction()
+            trackerEngine.flushSessionEnd()
             ic.performEditorAction(action)
         } else {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            trackerEngine.onTextChanged(readCurrentFieldText())
         }
     }
 
@@ -247,23 +297,41 @@ class ZeeboardImeService : InputMethodService(),
             ic.setSelection(0, extracted.text.length)
             ic.commitText(newText, 1)
         } else {
+            val beforeLen = ic.getTextBeforeCursor(4000, 0)?.length ?: 0
+            val afterLen = ic.getTextAfterCursor(4000, 0)?.length ?: 0
+            if (beforeLen > 0 || afterLen > 0) {
+                ic.deleteSurroundingText(beforeLen, afterLen)
+            }
             ic.commitText(newText, 1)
         }
         trackerEngine.onTextChanged(readCurrentFieldText())
     }
 
-    private fun readCurrentFieldText(): String {
-        val ic = currentInputConnection ?: return ""
-        return ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString() ?: ""
+    private fun readCurrentFieldText(): String? {
+        val ic = currentInputConnection ?: return null
+        ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.let { return it.toString() }
+        val before = ic.getTextBeforeCursor(2000, 0) ?: return null
+        val selected = ic.getSelectedText(0) ?: ""
+        val after = ic.getTextAfterCursor(2000, 0) ?: ""
+        return buildString {
+            append(before)
+            append(selected)
+            append(after)
+        }
     }
 
     private fun isPasswordField(info: EditorInfo?): Boolean {
         val inputType = info?.inputType ?: return false
+        if (inputType == InputType.TYPE_NULL) return false
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
         val variation = inputType and InputType.TYPE_MASK_VARIATION
-        return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        return when (inputClass) {
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
     }
 
     private fun resolveAppLabel(pkg: String): String {

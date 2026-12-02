@@ -7,6 +7,9 @@ class ZeeboardRepository(
     private val deletedDao: DeletedTextDao,
     private val clipboardDao: ClipboardDao
 ) {
+    fun observeKeyboardHistory(limit: Int = 40): Flow<List<TypingHistoryEntity>> =
+        typingDao.observeRecent(limit)
+
     fun searchTypingHistory(query: String = "", fromTs: Long? = null, toTs: Long? = null): Flow<List<TypingHistoryEntity>> =
         typingDao.searchHistory(query, fromTs, toTs)
 
@@ -35,6 +38,9 @@ class ZeeboardRepository(
 
     suspend fun deleteHistoryItem(id: Long) = typingDao.deleteById(id)
     suspend fun clearTypingHistory() = typingDao.clearAll()
+
+    fun observeKeyboardDeleted(limit: Int = 40): Flow<List<DeletedTextEntity>> =
+        deletedDao.observeRecent(limit)
 
     fun searchDeletedVault(query: String = "", fromTs: Long? = null, toTs: Long? = null): Flow<List<DeletedTextEntity>> =
         deletedDao.searchDeleted(query, fromTs, toTs)
