@@ -1,0 +1,137 @@
+package com.zeeboard.app.theme
+
+import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "zeeboard_theme_prefs")
+
+enum class ThemePreset(val displayName: String) {
+    GBOARD_DARK("Gboard Dark Clone"),
+    GBOARD_LIGHT("Gboard Light Clone"),
+    AMOLED_BLACK("AMOLED Pitch Black"),
+    SLATE_MINIMAL("Slate Minimalist"),
+    CUSTOM("Custom Theme Studio")
+}
+
+data class KeyboardThemeConfig(
+    val preset: ThemePreset = ThemePreset.GBOARD_DARK,
+    val backgroundColor: Color = Color(0xFF1B1C1E),
+    val keyFillColor: Color = Color(0xFF2D2F33),
+    val specialKeyFillColor: Color = Color(0xFF232528),
+    val keyTextColor: Color = Color(0xFFE3E3E6),
+    val accentColor: Color = Color(0xFF8AB4F8),
+    val keyCornerRadiusDp: Float = 8f,
+    val showKeyBorders: Boolean = false,
+    val showNumberRow: Boolean = true
+)
+
+fun presetToConfig(preset: ThemePreset, custom: KeyboardThemeConfig): KeyboardThemeConfig {
+    return when (preset) {
+        ThemePreset.GBOARD_DARK -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFF1B1C1E),
+            keyFillColor = Color(0xFF2E3034),
+            specialKeyFillColor = Color(0xFF232528),
+            keyTextColor = Color(0xFFE8EAED),
+            accentColor = Color(0xFF8AB4F8),
+            keyCornerRadiusDp = 8f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.GBOARD_LIGHT -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFFECEFF4),
+            keyFillColor = Color(0xFFFFFFFF),
+            specialKeyFillColor = Color(0xFFD8DEE9),
+            keyTextColor = Color(0xFF1F1F1F),
+            accentColor = Color(0xFF1A73E8),
+            keyCornerRadiusDp = 8f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.AMOLED_BLACK -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFF000000),
+            keyFillColor = Color(0xFF121214),
+            specialKeyFillColor = Color(0xFF0B0B0D),
+            keyTextColor = Color(0xFFF2F2F5),
+            accentColor = Color(0xFF64B5F6),
+            keyCornerRadiusDp = 10f,
+            showKeyBorders = true,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.SLATE_MINIMAL -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFF141820),
+            keyFillColor = Color(0xFF1E2430),
+            specialKeyFillColor = Color(0xFF181D27),
+            keyTextColor = Color(0xFFDDE3EE),
+            accentColor = Color(0xFF7AA2F7),
+            keyCornerRadiusDp = 12f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.CUSTOM -> custom
+    }
+}
+
+class ThemePreferences(private val context: Context) {
+    private object Keys {
+        val PRESET = stringPreferencesKey("theme_preset")
+        val BG_COLOR = longPreferencesKey("custom_bg_color")
+        val KEY_COLOR = longPreferencesKey("custom_key_color")
+        val SPECIAL_KEY_COLOR = longPreferencesKey("custom_special_key_color")
+        val TEXT_COLOR = longPreferencesKey("custom_text_color")
+        val ACCENT_COLOR = longPreferencesKey("custom_accent_color")
+        val CORNER_RADIUS = floatPreferencesKey("custom_corner_radius")
+        val SHOW_BORDERS = booleanPreferencesKey("custom_show_borders")
+        val SHOW_NUMBER_ROW = booleanPreferencesKey("show_number_row")
+    }
+
+    val themeFlow: Flow<KeyboardThemeConfig> = context.dataStore.data.map { prefs ->
+        val presetName = prefs[Keys.PRESET] ?: ThemePreset.GBOARD_DARK.name
+        val preset = runCatching { ThemePreset.valueOf(presetName) }.getOrDefault(ThemePreset.GBOARD_DARK)
+        val custom = KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color((prefs[Keys.BG_COLOR] ?: 0xFF1B1C1E).toULong()),
+            keyFillColor = Color((prefs[Keys.KEY_COLOR] ?: 0xFF2E3034).toULong()),
+            specialKeyFillColor = Color((prefs[Keys.SPECIAL_KEY_COLOR] ?: 0xFF232528).toULong()),
+            keyTextColor = Color((prefs[Keys.TEXT_COLOR] ?: 0xFFE8EAED).toULong()),
+            accentColor = Color((prefs[Keys.ACCENT_COLOR] ?: 0xFF8AB4F8).toULong()),
+            keyCornerRadiusDp = prefs[Keys.CORNER_RADIUS] ?: 8f,
+            showKeyBorders = prefs[Keys.SHOW_BORDERS] ?: false,
+            showNumberRow = prefs[Keys.SHOW_NUMBER_ROW] ?: true
+        )
+        presetToConfig(preset, custom)
+    }
+
+    suspend fun setPreset(preset: ThemePreset) {
+        context.dataStore.edit { it[Keys.PRESET] = preset.name }
+    }
+
+    suspend fun saveCustomTheme(config: KeyboardThemeConfig) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PRESET] = ThemePreset.CUSTOM.name
+            prefs[Keys.BG_COLOR] = config.backgroundColor.value.toLong()
+            prefs[Keys.KEY_COLOR] = config.keyFillColor.value.toLong()
+            prefs[Keys.SPECIAL_KEY_COLOR] = config.specialKeyFillColor.value.toLong()
+            prefs[Keys.TEXT_COLOR] = config.keyTextColor.value.toLong()
+            prefs[Keys.ACCENT_COLOR] = config.accentColor.value.toLong()
+            prefs[Keys.CORNER_RADIUS] = config.keyCornerRadiusDp
+            prefs[Keys.SHOW_BORDERS] = config.showKeyBorders
+            prefs[Keys.SHOW_NUMBER_ROW] = config.showNumberRow
+        }
+    }
+
+    suspend fun setShowNumberRow(show: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_NUMBER_ROW] = show }
+    }
+}
