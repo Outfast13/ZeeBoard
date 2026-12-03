@@ -1,22 +1,14 @@
 # Zeeboard
 
-A fast, offline-first **English-only** Android Keyboard (IME) built with **Kotlin**, **Jetpack Compose**, **Material 3**, and **Room**.
+A fast, 100% offline **English** Android keyboard (`InputMethodService`) plus companion app, built with Kotlin, Jetpack Compose, Material 3 and Room. No `INTERNET` permission.
 
-## Key Features
-- **Zero Accessibility Service Required:** Runs 100% inside `InputMethodService` with proper `LifecycleOwner`, `ViewModelStoreOwner`, and `SavedStateRegistryOwner` bindings.
-- **Smart Typing History:**
-  - Saves snapshots after **1.5 seconds** of typing idle.
-  - Saves periodic checkpoints every **50 seconds** during continuous typing *only if* the text has changed.
-  - Saves immediately on **Enter/Send** or field switch, with hash deduplication.
-  - Includes a **Rewind Slider** and search/filter by keyword, date, time, or app.
-- **Deleted Text Vault:** Automatically detects large text erasures (e.g. `Select All + Backspace` or 10+ deleted chars) and isolates them in a dedicated recovery vault + shows a one-tap **Restore Deleted** chip on the keyboard toolbar.
-- **Three-Tier Clipboard:**
-  - **Recent:** Auto-captured clips with configurable expiry.
-  - **Pinned:** Permanently visible at the top of the in-keyboard clipboard drawer.
-  - **Saved Vault:** Archived clips hidden from the keyboard popup clutter, searchable inside the Zeeboard companion app.
-- **Themes & Custom Theme Studio:** Includes Gboard Light/Dark clones, AMOLED Pitch Black, Slate Minimalist, and a live Custom Theme Studio (hex colors, corner radius, borders).
-- **100% Offline & Private:** Zero `INTERNET` permission in `AndroidManifest.xml` and automatic logging pause on password/PIN fields.
+## What's new in v3
+- **Material You companion app** (Mihon / CloudStream style): dynamic color, real app icons as "covers", date-grouped sticky headers, long-press multi-select, search in the top bar, filter bottom sheet with removable filter chips, nav badges, Undo snackbars, kaomoji empty states.
+- **Session rewind sheet**: history shows one card per typing session (with a "N versions" tag); tap to scrub through every snapshot.
+- **Themes**: pinned live keyboard preview, preset cards, accent swatches, hex validation (`#RRGGBB` / `#AARRGGBB`).
+- **Keyboard**: fixed symbol layers (`=\<`), uniform key press feedback on every key, all punctuation reachable with or without the number row, auto-dismissing Restore pill, "Paused" badge on password fields.
+- **Reliability**: SESSION_END snapshots now survive service shutdown; CI also builds the release APK.
 
-## Building via GitHub Actions
-1. Push this folder to a GitHub repository (`main` branch).
-2. GitHub Actions (`.github/workflows/build.yml`) automatically runs `gradle assembleDebug` and uploads `Zeeboard-debug-apk` under **Actions -> Artifacts**.
+## Build
+Push this folder to GitHub (`main`). Actions builds `assembleDebug` and `assembleRelease` and uploads both APKs. The release APK is signed with the debug key; add your own `signingConfig` before publishing.
+Locally: open in Android Studio (JDK 17), or run `gradle assembleDebug` (Gradle 8.9).

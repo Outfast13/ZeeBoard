@@ -11,6 +11,7 @@ import java.util.UUID
 class TypingTrackerEngine(
     private val repository: ZeeboardRepository,
     private val scope: CoroutineScope,
+    private val persistScope: CoroutineScope,
     private val onLargeDeletionDetected: (deletedChunk: String) -> Unit
 ) {
     private var currentSessionId: String = UUID.randomUUID().toString()
@@ -124,7 +125,7 @@ class TypingTrackerEngine(
             onLargeDeletionDetected(deletedPortion)
             val pkg = activePackage
             val label = activeAppLabel
-            scope.launch {
+            persistScope.launch {
                 repository.recordDeletedText(
                     packageName = pkg,
                     appLabel = label,
@@ -161,14 +162,16 @@ class TypingTrackerEngine(
                 val session = currentSessionId
                 val pkg = activePackage
                 val label = activeAppLabel
-                scope.launch {
+                persistScope.launch {
                     repository.saveTypingSnapshot(session, pkg, label, textToSave, "SESSION_END")
                 }
             }
         }
     }
 
-    private suspend fun commitSnapshotIfChanged(reason: String) {
+    /** Runs on the main thread (state is only touched there); only the database write goes to persistScope. */
+    private fun commitSnapshotIfChanged(reason: String) {
+        if (isPaused) return
         val current = lastObservedText
         if (current.isBlank()) return
         val hash = current.hashCode()
@@ -176,13 +179,18 @@ class TypingTrackerEngine(
 
         lastSavedHash = hash
         hasUnsavedChangesSince50sTick = false
-        repository.saveTypingSnapshot(
-            sessionId = currentSessionId,
-            packageName = activePackage,
-            appLabel = activeAppLabel,
-            text = current,
-            triggerReason = reason
-        )
+        val session = currentSessionId
+        val pkg = activePackage
+        val label = activeAppLabel
+        persistScope.launch {
+            repository.saveTypingSnapshot(
+                sessionId = session,
+                packageName = pkg,
+                appLabel = label,
+                text = current,
+                triggerReason = reason
+            )
+        }
     }
 
     private fun extractDeletedDifference(oldText: String, newText: String): String {

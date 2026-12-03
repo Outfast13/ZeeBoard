@@ -2,6 +2,8 @@ package com.zeeboard.app.theme
 
 import android.content.Context
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -137,3 +139,31 @@ class ThemePreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_NUMBER_ROW] = show }
     }
 }
+
+/**
+ * Parses `#RRGGBB` or `#AARRGGBB` (the leading `#` is optional).
+ * Returns null when the text is not a valid color so the UI can show an error state.
+ */
+fun parseHexColorOrNull(input: String): Color? {
+    val clean = input.trim().removePrefix("#")
+    if (clean.length != 6 && clean.length != 8) return null
+    if (!clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+    val value = clean.toLong(16)
+    val argb = if (clean.length == 6) 0xFF000000L or value else value
+    return Color(argb)
+}
+
+/** `#RRGGBB` when fully opaque, otherwise `#AARRGGBB`. */
+fun colorToHex(color: Color): String {
+    val argb = color.toArgb()
+    val alpha = (argb ushr 24) and 0xFF
+    return if (alpha == 0xFF) {
+        String.format("#%06X", argb and 0xFFFFFF)
+    } else {
+        String.format("#%08X", argb)
+    }
+}
+
+/** Special keys (shift, symbols, comma, period) sit between the key fill and the background. */
+fun deriveSpecialKeyColor(keyFill: Color, background: Color): Color =
+    lerp(keyFill, background, 0.45f)

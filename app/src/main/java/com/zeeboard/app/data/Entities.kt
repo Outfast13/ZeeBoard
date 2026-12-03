@@ -1,5 +1,6 @@
 package com.zeeboard.app.data
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -37,4 +38,10 @@ data class ClipboardItemEntity(
     val text: String,
     val tier: ClipboardTier = ClipboardTier.RECENT,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+/** One row per typing session: the newest snapshot plus how many versions the session holds. */
+data class SessionSummary(
+    @Embedded val latest: TypingHistoryEntity,
+    val versionCount: Int
 )

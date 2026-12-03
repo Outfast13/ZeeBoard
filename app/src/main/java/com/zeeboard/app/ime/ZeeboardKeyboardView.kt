@@ -8,8 +8,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,27 +43,35 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeeboard.app.data.ClipboardItemEntity
@@ -68,6 +79,7 @@ import com.zeeboard.app.data.ClipboardTier
 import com.zeeboard.app.data.DeletedTextEntity
 import com.zeeboard.app.data.TypingHistoryEntity
 import com.zeeboard.app.theme.KeyboardThemeConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -88,6 +100,11 @@ private enum class KeyLayer {
     SYMBOLS_ALT
 }
 
+private val KEY_HEIGHT = 46.dp
+private val NUMBER_ROW_HEIGHT = 38.dp
+private val ROW_GAP = 6.dp
+private const val QUICK_RESTORE_TIMEOUT_MS = 20_000L
+
 @Composable
 fun ZeeboardKeyboardView(
     theme: KeyboardThemeConfig,
@@ -96,6 +113,7 @@ fun ZeeboardKeyboardView(
     clipboardItems: List<ClipboardItemEntity>,
     quickRestoreDeleted: String?,
     isIncognito: Boolean,
+    isSensitiveField: Boolean = false,
     imeAction: Int = EditorInfo.IME_ACTION_NONE,
     onToggleIncognito: () -> Unit,
     onDismissQuickRestore: () -> Unit,
@@ -114,6 +132,20 @@ fun ZeeboardKeyboardView(
     var isShifted by remember { mutableStateOf(false) }
     var isCapsLock by remember { mutableStateOf(false) }
 
+    // The quick-restore pill disappears on its own so it never lingers in an unrelated field.
+    LaunchedEffect(quickRestoreDeleted) {
+        if (quickRestoreDeleted != null) {
+            delay(QUICK_RESTORE_TIMEOUT_MS)
+            onDismissQuickRestore()
+        }
+    }
+
+    // Every panel is exactly as tall as the key grid so the keyboard never jumps when switching tabs.
+    val gridHeight: Dp = (if (theme.showNumberRow) NUMBER_ROW_HEIGHT + ROW_GAP else 0.dp) +
+        KEY_HEIGHT * 4 + ROW_GAP * 3
+
+    val isLoggingPaused = isIncognito || isSensitiveField
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -121,133 +153,23 @@ fun ZeeboardKeyboardView(
             .navigationBarsPadding()
             .padding(bottom = 4.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ToolbarTabButton(
-                    icon = Icons.Default.Keyboard,
-                    contentDescription = "Keyboard",
-                    selected = activePanel == KeyboardPanel.KEYS,
-                    accent = theme.accentColor,
-                    tint = theme.keyTextColor,
-                    onClick = { activePanel = KeyboardPanel.KEYS }
-                )
-                ToolbarTabButton(
-                    icon = Icons.Default.History,
-                    contentDescription = "Typing History",
-                    selected = activePanel == KeyboardPanel.HISTORY,
-                    accent = theme.accentColor,
-                    tint = theme.keyTextColor,
-                    onClick = {
-                        activePanel = if (activePanel == KeyboardPanel.HISTORY) KeyboardPanel.KEYS else KeyboardPanel.HISTORY
-                    }
-                )
-                ToolbarTabButton(
-                    icon = Icons.Default.DeleteSweep,
-                    contentDescription = "Deleted Vault",
-                    selected = activePanel == KeyboardPanel.DELETED,
-                    accent = theme.accentColor,
-                    tint = theme.keyTextColor,
-                    onClick = {
-                        activePanel = if (activePanel == KeyboardPanel.DELETED) KeyboardPanel.KEYS else KeyboardPanel.DELETED
-                    }
-                )
-                ToolbarTabButton(
-                    icon = Icons.Default.ContentPaste,
-                    contentDescription = "Clipboard",
-                    selected = activePanel == KeyboardPanel.CLIPBOARD,
-                    accent = theme.accentColor,
-                    tint = theme.keyTextColor,
-                    onClick = {
-                        activePanel = if (activePanel == KeyboardPanel.CLIPBOARD) KeyboardPanel.KEYS else KeyboardPanel.CLIPBOARD
-                    }
-                )
-            }
-
-            if (quickRestoreDeleted != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = theme.accentColor.copy(alpha = 0.2f),
-                    modifier = Modifier.widthIn(max = 128.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clickable {
-                                onCommitText(quickRestoreDeleted)
-                                onDismissQuickRestore()
-                            }
-                            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Restore,
-                            contentDescription = "Restore Deleted",
-                            tint = theme.accentColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Restore (${quickRestoreDeleted.length})",
-                            color = theme.accentColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Dismiss Restore",
-                            tint = theme.accentColor,
-                            modifier = Modifier
-                                .size(15.dp)
-                                .clickable(onClick = onDismissQuickRestore)
-                        )
-                    }
-                }
-            } else if (isIncognito) {
-                Surface(
-                    shape = CircleShape,
-                    color = theme.accentColor.copy(alpha = 0.18f),
-                    modifier = Modifier.clickable(onClick = onToggleIncognito)
-                ) {
-                    Text(
-                        text = "Paused",
-                        color = theme.accentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleIncognito, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.VisibilityOff,
-                        contentDescription = if (isIncognito) "Resume Logging" else "Pause Logging",
-                        tint = if (isIncognito) theme.accentColor else theme.keyTextColor.copy(alpha = 0.65f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(onClick = onOpenCompanionApp, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Open Zeeboard App",
-                        tint = theme.keyTextColor.copy(alpha = 0.72f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
+        KeyboardToolbar(
+            theme = theme,
+            activePanel = activePanel,
+            quickRestoreDeleted = quickRestoreDeleted,
+            isIncognito = isIncognito,
+            isLoggingPaused = isLoggingPaused,
+            onSelectPanel = { panel ->
+                activePanel = if (panel == KeyboardPanel.KEYS || activePanel == panel) KeyboardPanel.KEYS else panel
+            },
+            onToggleIncognito = onToggleIncognito,
+            onRestore = {
+                quickRestoreDeleted?.let { onCommitText(it) }
+                onDismissQuickRestore()
+            },
+            onDismissQuickRestore = onDismissQuickRestore,
+            onOpenCompanionApp = onOpenCompanionApp
+        )
 
         when (activePanel) {
             KeyboardPanel.KEYS -> {
@@ -288,98 +210,206 @@ fun ZeeboardKeyboardView(
             }
 
             KeyboardPanel.HISTORY -> {
-                InKeyboardDrawerList(
-                    title = "Typing History (${typingHistory.size})",
+                DrawerList(
+                    title = "Typing History",
+                    count = typingHistory.size,
                     theme = theme,
-                    isEmpty = typingHistory.isEmpty(),
+                    height = gridHeight,
                     emptyText = "No typing history saved yet."
                 ) {
                     items(typingHistory, key = { it.id }) { item ->
-                        HistoryRowCard(
+                        DrawerRowCard(
                             header = "${item.appLabel} • ${formatTime(item.timestamp)}",
                             body = item.text,
                             theme = theme,
-                            onInsert = { onCommitText(item.text) },
-                            onReplace = { onReplaceAllText(item.text) }
-                        )
+                            onClick = { onCommitText(item.text) }
+                        ) {
+                            DrawerTextAction(label = "Replace", theme = theme) { onReplaceAllText(item.text) }
+                        }
                     }
                 }
             }
 
             KeyboardPanel.DELETED -> {
-                InKeyboardDrawerList(
-                    title = "Deleted Vault (${deletedVault.size})",
+                DrawerList(
+                    title = "Deleted Vault",
+                    count = deletedVault.size,
                     theme = theme,
-                    isEmpty = deletedVault.isEmpty(),
+                    height = gridHeight,
                     emptyText = "No large deletions recorded yet."
                 ) {
                     items(deletedVault, key = { it.id }) { item ->
-                        HistoryRowCard(
+                        DrawerRowCard(
                             header = "${item.appLabel} • ${formatTime(item.timestamp)}",
                             body = item.deletedText,
                             theme = theme,
-                            onInsert = { onCommitText(item.deletedText) },
-                            onReplace = null
-                        )
+                            onClick = { onCommitText(item.deletedText) }
+                        ) {}
                     }
                 }
             }
 
             KeyboardPanel.CLIPBOARD -> {
-                InKeyboardDrawerList(
-                    title = "Clipboard (${clipboardItems.size})",
+                DrawerList(
+                    title = "Clipboard",
+                    count = clipboardItems.size,
                     theme = theme,
-                    isEmpty = clipboardItems.isEmpty(),
+                    height = gridHeight,
                     emptyText = "Clipboard is empty."
                 ) {
                     items(clipboardItems, key = { it.id }) { clip ->
                         val isPinned = clip.tier == ClipboardTier.PINNED
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = theme.keyFillColor,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp)
-                                .clickable { onCommitText(clip.text) }
+                        DrawerRowCard(
+                            header = if (isPinned) "Pinned" else "Recent • ${formatTime(clip.timestamp)}",
+                            body = clip.text,
+                            theme = theme,
+                            highlighted = isPinned,
+                            onClick = { onCommitText(clip.text) }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = clip.text,
-                                    color = theme.keyTextColor,
-                                    fontSize = 13.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { onTogglePinClip(clip.id, isPinned) },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PushPin,
-                                        contentDescription = if (isPinned) "Unpin" else "Pin",
-                                        tint = if (isPinned) theme.accentColor else theme.keyTextColor.copy(alpha = 0.5f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onSaveClipToVault(clip.id) },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Archive,
-                                        contentDescription = "Move to Saved Vault",
-                                        tint = theme.keyTextColor.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
+                            DrawerIconAction(
+                                icon = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                description = if (isPinned) "Unpin" else "Pin",
+                                tint = if (isPinned) theme.accentColor else theme.keyTextColor.copy(alpha = 0.6f)
+                            ) { onTogglePinClip(clip.id, isPinned) }
+                            DrawerIconAction(
+                                icon = Icons.Filled.Archive,
+                                description = "Move to Saved Vault",
+                                tint = theme.keyTextColor.copy(alpha = 0.7f)
+                            ) { onSaveClipToVault(clip.id) }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// ───────────────────────────── Toolbar ─────────────────────────────
+
+@Composable
+private fun KeyboardToolbar(
+    theme: KeyboardThemeConfig,
+    activePanel: KeyboardPanel,
+    quickRestoreDeleted: String?,
+    isIncognito: Boolean,
+    isLoggingPaused: Boolean,
+    onSelectPanel: (KeyboardPanel) -> Unit,
+    onToggleIncognito: () -> Unit,
+    onRestore: () -> Unit,
+    onDismissQuickRestore: () -> Unit,
+    onOpenCompanionApp: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ToolbarTabButton(
+                icon = Icons.Filled.Keyboard,
+                contentDescription = "Keyboard",
+                selected = activePanel == KeyboardPanel.KEYS,
+                theme = theme,
+                onClick = { onSelectPanel(KeyboardPanel.KEYS) }
+            )
+            ToolbarTabButton(
+                icon = Icons.Filled.History,
+                contentDescription = "Typing History",
+                selected = activePanel == KeyboardPanel.HISTORY,
+                theme = theme,
+                onClick = { onSelectPanel(KeyboardPanel.HISTORY) }
+            )
+            ToolbarTabButton(
+                icon = Icons.Filled.DeleteSweep,
+                contentDescription = "Deleted Vault",
+                selected = activePanel == KeyboardPanel.DELETED,
+                theme = theme,
+                onClick = { onSelectPanel(KeyboardPanel.DELETED) }
+            )
+            ToolbarTabButton(
+                icon = Icons.Filled.ContentPaste,
+                contentDescription = "Clipboard",
+                selected = activePanel == KeyboardPanel.CLIPBOARD,
+                theme = theme,
+                onClick = { onSelectPanel(KeyboardPanel.CLIPBOARD) }
+            )
+        }
+
+        if (quickRestoreDeleted != null) {
+            Surface(
+                shape = CircleShape,
+                color = theme.accentColor.copy(alpha = 0.2f),
+                modifier = Modifier.widthIn(max = 128.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clickable(onClick = onRestore)
+                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Restore,
+                        contentDescription = "Restore Deleted",
+                        tint = theme.accentColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Restore (${quickRestoreDeleted.length})",
+                        color = theme.accentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Dismiss Restore",
+                        tint = theme.accentColor,
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clickable(onClick = onDismissQuickRestore)
+                    )
+                }
+            }
+        } else if (isLoggingPaused) {
+            Surface(
+                shape = CircleShape,
+                color = theme.accentColor.copy(alpha = 0.18f),
+                modifier = Modifier.clickable(enabled = isIncognito, onClick = onToggleIncognito)
+            ) {
+                Text(
+                    text = "Paused",
+                    color = theme.accentColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onToggleIncognito, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.VisibilityOff,
+                    contentDescription = if (isIncognito) "Resume Logging" else "Pause Logging",
+                    tint = if (isIncognito) theme.accentColor else theme.keyTextColor.copy(alpha = 0.65f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(onClick = onOpenCompanionApp, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Open Zeeboard App",
+                    tint = theme.keyTextColor.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -390,8 +420,7 @@ private fun ToolbarTabButton(
     icon: ImageVector,
     contentDescription: String,
     selected: Boolean,
-    accent: Color,
-    tint: Color,
+    theme: KeyboardThemeConfig,
     onClick: () -> Unit
 ) {
     Box(
@@ -399,15 +428,63 @@ private fun ToolbarTabButton(
             .padding(horizontal = 2.dp)
             .size(34.dp)
             .clip(CircleShape)
-            .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
+            .background(if (selected) theme.accentColor.copy(alpha = 0.22f) else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (selected) accent else tint.copy(alpha = 0.75f),
+            tint = if (selected) theme.accentColor else theme.keyTextColor.copy(alpha = 0.75f),
             modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+// ───────────────────────────── Key layers ─────────────────────────────
+
+private data class LayerRows(
+    val row1: List<String>,
+    val row2: List<String>,
+    val row3: List<String>
+)
+
+private val DIGITS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+
+/**
+ * Every ASCII punctuation mark stays reachable whether or not the dedicated number row is on.
+ * Without the number row the digits move to the top row of the symbol layer, like Gboard.
+ */
+private fun layerRows(layer: KeyLayer, hasNumberRow: Boolean): LayerRows = when (layer) {
+    KeyLayer.ALPHA -> LayerRows(
+        row1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+        row2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+        row3 = listOf("z", "x", "c", "v", "b", "n", "m")
+    )
+    KeyLayer.SYMBOLS -> if (hasNumberRow) {
+        LayerRows(
+            row1 = listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
+            row2 = listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`"),
+            row3 = listOf("%", "^", "=", "{", "}", "[", "]")
+        )
+    } else {
+        LayerRows(
+            row1 = DIGITS,
+            row2 = listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
+            row3 = listOf("*", "\"", "'", ":", ";", "!", "?")
+        )
+    }
+    KeyLayer.SYMBOLS_ALT -> if (hasNumberRow) {
+        LayerRows(
+            row1 = listOf("~", "`", "|", "•", "√", "π", "÷", "×", "¶", "∆"),
+            row2 = listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}"),
+            row3 = listOf("\\", "©", "®", "™", "✓", "<", ">")
+        )
+    } else {
+        LayerRows(
+            row1 = listOf("~", "`", "|", "%", "^", "=", "{", "}", "[", "]"),
+            row2 = listOf("£", "¢", "€", "¥", "°", "•", "√", "π", "÷", "×"),
+            row3 = listOf("\\", "<", ">", "©", "®", "™", "✓")
         )
     }
 }
@@ -427,45 +504,30 @@ private fun QwertyKeyGrid(
     onSpaceScrub: (Int) -> Unit,
     onEnter: () -> Unit
 ) {
-    val numbers = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-    val row1 = when (layer) {
-        KeyLayer.ALPHA -> listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
-        KeyLayer.SYMBOLS -> listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
-        KeyLayer.SYMBOLS_ALT -> listOf("~", "`", "|", "•", "√", "π", "÷", "×", "¶", "Δ")
-    }
-    val row2 = when (layer) {
-        KeyLayer.ALPHA -> listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
-        KeyLayer.SYMBOLS -> listOf("*", """, "'", ":", ";", "!", "?", "~", "`")
-        KeyLayer.SYMBOLS_ALT -> listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}")
-    }
-    val row3 = when (layer) {
-        KeyLayer.ALPHA -> listOf("z", "x", "c", "v", "b", "n", "m")
-        KeyLayer.SYMBOLS -> listOf("%", "^", "=", "{", "}", "[", "]")
-        KeyLayer.SYMBOLS_ALT -> listOf("\", "©", "®", "™", "✓", "<", ">")
-    }
-
+    val rows = layerRows(layer, theme.showNumberRow)
     val scope = rememberCoroutineScope()
-    val viewConfig = LocalViewConfiguration.current
-    val keyShape = RoundedCornerShape(theme.keyCornerRadiusDp.dp)
-    val borderColor = theme.keyTextColor.copy(alpha = 0.14f)
+    val haptics = LocalHapticFeedback.current
+    val isAlpha = layer == KeyLayer.ALPHA
+
+    fun display(raw: String): String = if (isShifted && isAlpha) raw.uppercase() else raw
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(ROW_GAP)
     ) {
         if (theme.showNumberRow) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                numbers.forEach { num ->
-                    FastKeyCap(
+                DIGITS.forEach { num ->
+                    TextKey(
                         label = num,
                         theme = theme,
                         isSpecial = false,
-                        heightDp = 38,
+                        height = NUMBER_ROW_HEIGHT,
                         modifier = Modifier.weight(1f),
                         onDown = { onKeyPress(num) }
                     )
@@ -477,9 +539,9 @@ private fun QwertyKeyGrid(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            row1.forEach { raw ->
-                val ch = if (isShifted && layer == KeyLayer.ALPHA) raw.uppercase() else raw
-                FastKeyCap(
+            rows.row1.forEach { raw ->
+                val ch = display(raw)
+                TextKey(
                     label = ch,
                     theme = theme,
                     isSpecial = false,
@@ -492,12 +554,12 @@ private fun QwertyKeyGrid(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (layer == KeyLayer.ALPHA) 14.dp else 4.dp),
+                .padding(horizontal = if (rows.row2.size < 10) 14.dp else 0.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            row2.forEach { raw ->
-                val ch = if (isShifted && layer == KeyLayer.ALPHA) raw.uppercase() else raw
-                FastKeyCap(
+            rows.row2.forEach { raw ->
+                val ch = display(raw)
+                TextKey(
                     label = ch,
                     theme = theme,
                     isSpecial = false,
@@ -513,29 +575,30 @@ private fun QwertyKeyGrid(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val shiftIcon = when {
-                layer != KeyLayer.ALPHA -> null
-                isCapsLock -> Icons.Default.KeyboardCapslock
-                else -> Icons.Default.KeyboardArrowUp
+                !isAlpha -> null
+                isCapsLock -> Icons.Filled.KeyboardCapslock
+                else -> Icons.Filled.KeyboardArrowUp
             }
+            // The secondary symbol layer key is literally labelled =\< (a backslash inside the string).
             val shiftLabel = when (layer) {
                 KeyLayer.ALPHA -> ""
-                KeyLayer.SYMBOLS -> "=\<"
+                KeyLayer.SYMBOLS -> "=\\<"
                 KeyLayer.SYMBOLS_ALT -> "?123"
             }
 
-            FastKeyCap(
+            TextKey(
                 label = shiftLabel,
                 icon = shiftIcon,
                 theme = theme,
                 isSpecial = true,
-                isHighlighted = layer == KeyLayer.ALPHA && (isCapsLock || isShifted),
+                isHighlighted = isAlpha && (isCapsLock || isShifted),
                 modifier = Modifier.weight(1.35f),
                 onDown = onToggleShiftOrAltSymbols
             )
 
-            row3.forEach { raw ->
-                val ch = if (isShifted && layer == KeyLayer.ALPHA) raw.uppercase() else raw
-                FastKeyCap(
+            rows.row3.forEach { raw ->
+                val ch = display(raw)
+                TextKey(
                     label = ch,
                     theme = theme,
                     isSpecial = false,
@@ -544,51 +607,21 @@ private fun QwertyKeyGrid(
                 )
             }
 
-            val haptics = LocalHapticFeedback.current
-            var backspacePressed by remember { mutableStateOf(false) }
-            Box(
-                modifier = Modifier
-                    .weight(1.35f)
-                    .height(46.dp)
-                    .clip(keyShape)
-                    .background(if (backspacePressed) theme.accentColor.copy(alpha = 0.25f) else theme.specialKeyFillColor)
-                    .then(if (theme.showKeyBorders) Modifier.border(1.dp, borderColor, keyShape) else Modifier)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            backspacePressed = true
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBackspace()
-
-                            var isSwiping = false
-                            var swipeAccum = 0f
-                            val repeatJob = scope.launch {
-                                delay(380L)
-                                while (!isSwiping) {
-                                    onBackspace()
-                                    delay(55L)
-                                }
-                            }
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                val dx = change.position.x - change.previousPosition.x
-                                swipeAccum += dx
-                                if (swipeAccum < -45f) {
-                                    isSwiping = true
-                                    repeatJob.cancel()
-                                    swipeAccum = 0f
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onBackspaceWordSwipe()
-                                }
-                            }
-                            repeatJob.cancel()
-                            backspacePressed = false
-                        }
-                    },
-                contentAlignment = Alignment.Center
+            val latestBackspace = rememberUpdatedState(onBackspace)
+            val latestWordSwipe = rememberUpdatedState(onBackspaceWordSwipe)
+            KeyBase(
+                theme = theme,
+                baseColor = theme.specialKeyFillColor,
+                modifier = Modifier.weight(1.35f),
+                gesture = { setPressed ->
+                    backspaceGesture(
+                        haptics = haptics,
+                        scope = scope,
+                        setPressed = setPressed,
+                        onBackspace = { latestBackspace.value() },
+                        onWordSwipe = { latestWordSwipe.value() }
+                    )
+                }
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Backspace,
@@ -604,14 +637,14 @@ private fun QwertyKeyGrid(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FastKeyCap(
-                label = if (layer == KeyLayer.ALPHA) "?123" else "ABC",
+            TextKey(
+                label = if (isAlpha) "?123" else "ABC",
                 theme = theme,
                 isSpecial = true,
                 modifier = Modifier.weight(1.4f),
                 onDown = onToggleLayer
             )
-            FastKeyCap(
+            TextKey(
                 label = ",",
                 theme = theme,
                 isSpecial = true,
@@ -619,56 +652,22 @@ private fun QwertyKeyGrid(
                 onDown = { onKeyPress(",") }
             )
 
-            val haptics = LocalHapticFeedback.current
-            var spacePressed by remember { mutableStateOf(false) }
-            Box(
-                modifier = Modifier
-                    .weight(4.4f)
-                    .height(46.dp)
-                    .clip(keyShape)
-                    .background(if (spacePressed) theme.accentColor.copy(alpha = 0.2f) else theme.keyFillColor)
-                    .then(if (theme.showKeyBorders) Modifier.border(1.dp, borderColor, keyShape) else Modifier)
-                    .pointerInput(Unit) {
-                        val touchSlop = viewConfig.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            spacePressed = true
-                            var totalDragX = 0f
-                            var scrubAccum = 0f
-                            var isScrubbing = false
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    if (!isScrubbing) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onKeyPress(" ")
-                                    }
-                                    break
-                                }
-                                val dx = change.position.x - change.previousPosition.x
-                                totalDragX += dx
-                                if (!isScrubbing && abs(totalDragX) > touchSlop) {
-                                    isScrubbing = true
-                                    scrubAccum = totalDragX
-                                } else if (isScrubbing) {
-                                    scrubAccum += dx
-                                }
-                                if (isScrubbing) {
-                                    val stepPx = 18f
-                                    val steps = (scrubAccum / stepPx).toInt()
-                                    if (steps != 0) {
-                                        scrubAccum -= steps * stepPx
-                                        onSpaceScrub(steps)
-                                    }
-                                    change.consume()
-                                }
-                            }
-                            spacePressed = false
-                        }
-                    },
-                contentAlignment = Alignment.Center
+            val latestKeyPress = rememberUpdatedState(onKeyPress)
+            val latestScrub = rememberUpdatedState(onSpaceScrub)
+            val touchSlop = LocalViewConfiguration.current.touchSlop
+            KeyBase(
+                theme = theme,
+                baseColor = theme.keyFillColor,
+                modifier = Modifier.weight(4.4f),
+                gesture = { setPressed ->
+                    spaceGesture(
+                        haptics = haptics,
+                        touchSlop = touchSlop,
+                        setPressed = setPressed,
+                        onSpace = { latestKeyPress.value(" ") },
+                        onScrub = { steps -> latestScrub.value(steps) }
+                    )
+                }
             ) {
                 Text(
                     text = "Zeeboard",
@@ -677,7 +676,7 @@ private fun QwertyKeyGrid(
                 )
             }
 
-            FastKeyCap(
+            TextKey(
                 label = ".",
                 theme = theme,
                 isSpecial = true,
@@ -686,31 +685,26 @@ private fun QwertyKeyGrid(
             )
 
             val enterIcon = when (imeAction) {
-                EditorInfo.IME_ACTION_SEARCH -> Icons.Default.Search
+                EditorInfo.IME_ACTION_SEARCH -> Icons.Filled.Search
                 EditorInfo.IME_ACTION_SEND -> Icons.AutoMirrored.Filled.Send
-                EditorInfo.IME_ACTION_DONE -> Icons.Default.Done
+                EditorInfo.IME_ACTION_DONE -> Icons.Filled.Done
                 else -> Icons.AutoMirrored.Filled.KeyboardReturn
             }
-            Box(
-                modifier = Modifier
-                    .weight(1.5f)
-                    .height(46.dp)
-                    .clip(keyShape)
-                    .background(theme.accentColor)
-                    .then(if (theme.showKeyBorders) Modifier.border(1.dp, borderColor, keyShape) else Modifier)
-                    .pointerInput(imeAction) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onEnter()
-                        }
-                    },
-                contentAlignment = Alignment.Center
+            val onAccent = if (theme.accentColor.luminance() > 0.5f) Color.Black else Color.White
+            val latestEnter = rememberUpdatedState(onEnter)
+            KeyBase(
+                theme = theme,
+                baseColor = theme.accentColor,
+                pressTint = onAccent,
+                modifier = Modifier.weight(1.5f),
+                gesture = { setPressed ->
+                    keyTapGesture(haptics, setPressed) { latestEnter.value() }
+                }
             ) {
                 Icon(
                     imageVector = enterIcon,
                     contentDescription = "Enter",
-                    tint = theme.backgroundColor,
+                    tint = onAccent,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -718,57 +712,80 @@ private fun QwertyKeyGrid(
     }
 }
 
+// ───────────────────────────── Key primitives ─────────────────────────────
+
+/**
+ * Shared key surface: one shape, one border rule and one pressed-state rule for *every* key
+ * (letters, shift, backspace, space and enter) so the keyboard feels uniform.
+ */
 @Composable
-private fun FastKeyCap(
+private fun KeyBase(
+    theme: KeyboardThemeConfig,
+    baseColor: Color,
+    modifier: Modifier = Modifier,
+    height: Dp = KEY_HEIGHT,
+    isHighlighted: Boolean = false,
+    pressTint: Color = theme.accentColor,
+    gesture: suspend PointerInputScope.(setPressed: (Boolean) -> Unit) -> Unit,
+    content: @Composable BoxScope.() -> Unit
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(theme.keyCornerRadiusDp.dp)
+    val fill = when {
+        pressed -> lerp(baseColor, pressTint, 0.38f)
+        isHighlighted -> lerp(baseColor, theme.accentColor, 0.3f)
+        else -> baseColor
+    }
+    val latestGesture = rememberUpdatedState(gesture)
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(shape)
+            .background(fill)
+            .then(
+                if (theme.showKeyBorders) {
+                    Modifier.border(1.dp, theme.keyTextColor.copy(alpha = 0.14f), shape)
+                } else {
+                    Modifier
+                }
+            )
+            .pointerInput(Unit) {
+                latestGesture.value.invoke(this) { isDown -> pressed = isDown }
+            },
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+@Composable
+private fun TextKey(
     label: String,
     theme: KeyboardThemeConfig,
     isSpecial: Boolean,
     modifier: Modifier = Modifier,
-    heightDp: Int = 46,
+    height: Dp = KEY_HEIGHT,
     isHighlighted: Boolean = false,
     icon: ImageVector? = null,
     onDown: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    var isPressed by remember { mutableStateOf(false) }
+    val latestOnDown = rememberUpdatedState(onDown)
 
-    val fill = when {
-        isPressed -> theme.accentColor.copy(alpha = 0.25f)
-        isHighlighted -> theme.accentColor.copy(alpha = 0.3f)
-        isSpecial -> theme.specialKeyFillColor
-        else -> theme.keyFillColor
-    }
-    val shape = RoundedCornerShape(theme.keyCornerRadiusDp.dp)
-
-    Box(
-        modifier = modifier
-            .height(heightDp.dp)
-            .clip(shape)
-            .background(fill)
-            .then(
-                if (theme.showKeyBorders) Modifier.border(1.dp, theme.keyTextColor.copy(alpha = 0.14f), shape)
-                else Modifier
-            )
-            .pointerInput(label, isHighlighted) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    isPressed = true
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onDown()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                    }
-                    isPressed = false
-                }
-            },
-        contentAlignment = Alignment.Center
+    KeyBase(
+        theme = theme,
+        baseColor = if (isSpecial) theme.specialKeyFillColor else theme.keyFillColor,
+        modifier = modifier,
+        height = height,
+        isHighlighted = isHighlighted,
+        gesture = { setPressed ->
+            keyTapGesture(haptics, setPressed) { latestOnDown.value() }
+        }
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
-                contentDescription = label.ifEmpty { null },
+                contentDescription = label.ifEmpty { "Shift" },
                 tint = if (isHighlighted) theme.accentColor else theme.keyTextColor,
                 modifier = Modifier.size(20.dp)
             )
@@ -783,88 +800,258 @@ private fun FastKeyCap(
     }
 }
 
+/** Fires on touch-down (not on release) for the lowest possible typing latency. */
+private suspend fun PointerInputScope.keyTapGesture(
+    haptics: HapticFeedback,
+    setPressed: (Boolean) -> Unit,
+    onDown: () -> Unit
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        setPressed(true)
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onDown()
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+        }
+        setPressed(false)
+    }
+}
+
+/** Tap deletes one character, hold repeats (accelerating), left-swipe deletes whole words. */
+private suspend fun PointerInputScope.backspaceGesture(
+    haptics: HapticFeedback,
+    scope: CoroutineScope,
+    setPressed: (Boolean) -> Unit,
+    onBackspace: () -> Unit,
+    onWordSwipe: () -> Unit
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        setPressed(true)
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onBackspace()
+
+        var isSwiping = false
+        var swipeAccum = 0f
+        val repeatJob = scope.launch {
+            delay(380L)
+            var repeats = 0
+            while (!isSwiping) {
+                onBackspace()
+                repeats++
+                delay(if (repeats > 12) 35L else 55L)
+            }
+        }
+
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+            swipeAccum += change.position.x - change.previousPosition.x
+            if (swipeAccum < -45f) {
+                isSwiping = true
+                repeatJob.cancel()
+                swipeAccum = 0f
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onWordSwipe()
+            }
+        }
+        repeatJob.cancel()
+        setPressed(false)
+    }
+}
+
+/** Tap inserts a space; a horizontal drag scrubs the cursor one character per 18px. */
+private suspend fun PointerInputScope.spaceGesture(
+    haptics: HapticFeedback,
+    touchSlop: Float,
+    setPressed: (Boolean) -> Unit,
+    onSpace: () -> Unit,
+    onScrub: (Int) -> Unit
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        setPressed(true)
+        var totalDragX = 0f
+        var scrubAccum = 0f
+        var isScrubbing = false
+
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                if (!isScrubbing) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSpace()
+                }
+                break
+            }
+            val dx = change.position.x - change.previousPosition.x
+            totalDragX += dx
+            if (!isScrubbing && abs(totalDragX) > touchSlop) {
+                isScrubbing = true
+                scrubAccum = totalDragX
+            } else if (isScrubbing) {
+                scrubAccum += dx
+            }
+            if (isScrubbing) {
+                val stepPx = 18f
+                val steps = (scrubAccum / stepPx).toInt()
+                if (steps != 0) {
+                    scrubAccum -= steps * stepPx
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onScrub(steps)
+                }
+                change.consume()
+            }
+        }
+        setPressed(false)
+    }
+}
+
+// ───────────────────────────── Drawers ─────────────────────────────
+
 @Composable
-private fun InKeyboardDrawerList(
+private fun DrawerList(
     title: String,
+    count: Int,
     theme: KeyboardThemeConfig,
-    isEmpty: Boolean,
+    height: Dp,
     emptyText: String,
-    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
+    content: LazyListScope.() -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(235.dp)
+            .height(height)
             .padding(horizontal = 8.dp)
     ) {
-        Text(
-            text = title,
-            color = theme.accentColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(vertical = 4.dp)
-        )
-        if (isEmpty) {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = theme.accentColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Surface(
+                shape = CircleShape,
+                color = theme.accentColor.copy(alpha = 0.18f)
+            ) {
+                Text(
+                    text = count.toString(),
+                    color = theme.accentColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                )
+            }
+        }
+        if (count == 0) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(text = emptyText, color = theme.keyTextColor.copy(alpha = 0.55f), fontSize = 13.sp)
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), content = content)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                content = content
+            )
         }
     }
 }
 
 @Composable
-private fun HistoryRowCard(
+private fun DrawerRowCard(
     header: String,
     body: String,
     theme: KeyboardThemeConfig,
-    onInsert: () -> Unit,
-    onReplace: (() -> Unit)?
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    actions: @Composable RowScope.() -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = theme.keyFillColor,
+        shape = RoundedCornerShape(12.dp),
+        color = if (highlighted) lerp(theme.keyFillColor, theme.accentColor, 0.14f) else theme.keyFillColor,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
-            .clickable(onClick = onInsert)
+            .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = header,
                     color = theme.accentColor,
                     fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (onReplace != null) {
-                    Text(
-                        text = "Replace",
-                        color = theme.keyTextColor.copy(alpha = 0.78f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clickable(onClick = onReplace)
-                            .padding(start = 8.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = body,
+                    color = theme.keyTextColor,
+                    fontSize = 13.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = body,
-                color = theme.keyTextColor,
-                fontSize = 13.sp,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
+            actions()
         }
+    }
+}
+
+@Composable
+private fun DrawerTextAction(label: String, theme: KeyboardThemeConfig, onClick: () -> Unit) {
+    Surface(
+        shape = CircleShape,
+        color = theme.accentColor.copy(alpha = 0.18f),
+        modifier = Modifier
+            .padding(start = 8.dp, end = 6.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = theme.accentColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun DrawerIconAction(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(17.dp)
+        )
     }
 }
 

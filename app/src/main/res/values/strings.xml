@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Zeeboard</string>
     <string name="ime_name">Zeeboard Keyboard</string>
+    <string name="subtype_english">English (US)</string>
 </resources>

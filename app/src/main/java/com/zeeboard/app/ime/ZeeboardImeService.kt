@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ZeeboardImeService : InputMethodService(),
     LifecycleOwner,
@@ -54,11 +55,15 @@ class ZeeboardImeService : InputMethodService(),
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    // Database writes live here so a final SESSION_END snapshot still lands when the service is destroyed.
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private lateinit var trackerEngine: TypingTrackerEngine
     private var clipboardManager: ClipboardManager? = null
 
     private var lastDeletedQuickRestore by mutableStateOf<String?>(null)
     private var isIncognitoMode by mutableStateOf(false)
+    private var isSensitiveField by mutableStateOf(false)
     private var currentImeAction by mutableIntStateOf(EditorInfo.IME_ACTION_NONE)
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -72,7 +77,7 @@ class ZeeboardImeService : InputMethodService(),
         val text = clip.getItemAt(0)?.coerceToText(this)?.toString()
         if (!text.isNullOrBlank()) {
             val app = application as ZeeboardApp
-            serviceScope.launch {
+            persistScope.launch {
                 app.repository.addClipboardClip(text)
             }
         }
@@ -87,13 +92,14 @@ class ZeeboardImeService : InputMethodService(),
         trackerEngine = TypingTrackerEngine(
             repository = app.repository,
             scope = serviceScope,
+            persistScope = persistScope,
             onLargeDeletionDetected = { deletedChunk ->
                 lastDeletedQuickRestore = deletedChunk
             }
         )
 
         serviceScope.launch {
-            app.repository.pruneOldRecentClips()
+            withContext(Dispatchers.IO) { app.repository.pruneOldRecentClips() }
         }
 
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -127,6 +133,7 @@ class ZeeboardImeService : InputMethodService(),
                     clipboardItems = clipboardItems,
                     quickRestoreDeleted = lastDeletedQuickRestore,
                     isIncognito = isIncognitoMode,
+                    isSensitiveField = isSensitiveField,
                     imeAction = currentImeAction,
                     onToggleIncognito = {
                         isIncognitoMode = !isIncognitoMode
@@ -180,6 +187,8 @@ class ZeeboardImeService : InputMethodService(),
         val pkg = info?.packageName ?: "unknown"
         val appLabel = resolveAppLabel(pkg)
         val isPassword = isPasswordField(info)
+        isSensitiveField = isPassword
+        if (!restarting) lastDeletedQuickRestore = null
         val initialText = readCurrentFieldText() ?: ""
 
         trackerEngine.startSession(
@@ -190,6 +199,8 @@ class ZeeboardImeService : InputMethodService(),
             initialText = initialText
         )
     }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onFinishInputView(finishingInput: Boolean) {
         trackerEngine.flushSessionEnd()
@@ -222,6 +233,7 @@ class ZeeboardImeService : InputMethodService(),
         }
         store.clear()
         serviceScope.cancel()
+        // persistScope is deliberately not cancelled: queued writes (e.g. the SESSION_END snapshot) must finish.
         super.onDestroy()
     }
 
