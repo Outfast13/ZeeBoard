@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,11 +65,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,277 +109,341 @@ import com.zeeboard.app.ui.formatMinutesOfDay
 import com.zeeboard.app.ui.theme.ZeeboardMaterialTheme
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
-    private val viewModel: CompanionViewModel by viewModels()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val app = application as ZeeboardApp
-        setContent {
-            ZeeboardMaterialTheme {
-                ZeeboardCompanionScreen(app = app, vm = viewModel)
-            }
-        }
-    }
-}
-
-private enum class ImeStatus { NOT_ENABLED, NOT_ACTIVE, ACTIVE }
-
-private fun readImeStatus(context: Context): ImeStatus {
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    val enabled = imm.enabledInputMethodList.any { it.packageName == context.packageName }
-    if (!enabled) return ImeStatus.NOT_ENABLED
-    val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-    return if (current?.startsWith(context.packageName + "/") == true) ImeStatus.ACTIVE else ImeStatus.NOT_ACTIVE
-}
-
-private fun openEnableScreen(context: Context) {
-    context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-}
-
-private fun openSwitcher(context: Context) {
-    (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
-}
-
 private const val TAB_HISTORY = 0
 private const val TAB_DELETED = 1
 private const val TAB_CLIPBOARD = 2
 private const val TAB_THEMES = 3
 
+private enum class KeyboardState {
+    DISABLED,
+    INACTIVE,
+    ACTIVE
+}
+
+class MainActivity : ComponentActivity() {
+    private val companionViewModel: CompanionViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val appInstance = application as ZeeboardApp
+        setContent {
+            ZeeboardMaterialTheme {
+                ZeeboardHost(
+                    app = appInstance,
+                    vm = companionViewModel
+                )
+            }
+        }
+    }
+}
+
+private fun detectKeyboardState(context: Context): KeyboardState {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    val isEnabled = imm.enabledInputMethodList.any { it.packageName == context.packageName }
+    if (!isEnabled) return KeyboardState.DISABLED
+    val activeIme = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+    return if (activeIme?.startsWith("${context.packageName}/") == true) {
+        KeyboardState.ACTIVE
+    } else {
+        KeyboardState.INACTIVE
+    }
+}
+
+private fun launchImeSettings(context: Context) {
+    context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+}
+
+private fun launchImePicker(context: Context) {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    imm.showInputMethodPicker()
+}
+
 @Composable
-private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel) {
+private fun ZeeboardHost(
+    app: ZeeboardApp,
+    vm: CompanionViewModel
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    val host = remember(scope, snackbar) { UndoHost(scope, snackbar) }
-
-    var selectedTab by rememberSaveable { mutableStateOf(TAB_HISTORY) }
-    var searchActive by rememberSaveable { mutableStateOf(false) }
-    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
-    var showDatePicker by rememberSaveable { mutableStateOf(false) }
-    var showTimePicker by rememberSaveable { mutableStateOf(false) }
-    var confirmClearAll by rememberSaveable { mutableStateOf(false) }
-    var imeStatus by remember { mutableStateOf(readImeStatus(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { imeStatus = readImeStatus(context) }
-
-    val query by vm.searchQuery.collectAsStateWithLifecycle()
-    val dateRange by vm.dateRange.collectAsStateWithLifecycle()
-    val timeFilter by vm.timeFilter.collectAsStateWithLifecycle()
-    val clipFilter by vm.clipboardFilter.collectAsStateWithLifecycle()
-    val selection by vm.selection.collectAsStateWithLifecycle()
-    val sessions by vm.sessions.collectAsStateWithLifecycle()
-    val deleted by vm.deleted.collectAsStateWithLifecycle()
-    val clips by vm.clipboard.collectAsStateWithLifecycle()
-    val historyCount by vm.historyCount.collectAsStateWithLifecycle()
-    val deletedCount by vm.deletedCount.collectAsStateWithLifecycle()
-    val clipboardCount by vm.clipboardCount.collectAsStateWithLifecycle()
-    val currentTheme by app.themePreferences.themeFlow.collectAsStateWithLifecycle(initialValue = KeyboardThemeConfig())
-
-    val inSelection = selection.isNotEmpty()
-    val searchable = selectedTab != TAB_THEMES
-    val filterable = selectedTab == TAB_HISTORY || selectedTab == TAB_DELETED
-    val hasActiveFilter = dateRange.isActive || timeFilter.isActive || query.isNotBlank()
-
-    fun switchTab(tab: Int) {
-        if (tab == selectedTab) return
-        vm.clearSelection()
-        selectedTab = tab
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val undoHost = remember(coroutineScope, snackbarHostState) {
+        UndoHost(coroutineScope, snackbarHostState)
     }
 
-    BackHandler(enabled = inSelection || searchActive) {
-        if (inSelection) {
+    var activeTab by rememberSaveable { mutableIntStateOf(TAB_HISTORY) }
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var isFilterOpen by rememberSaveable { mutableStateOf(false) }
+    var isDateDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var isTimeDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var isClearConfirmOpen by rememberSaveable { mutableStateOf(false) }
+    var keyboardState by remember { mutableStateOf(detectKeyboardState(context)) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        keyboardState = detectKeyboardState(context)
+    }
+
+    val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+    val dateRange by vm.dateRange.collectAsStateWithLifecycle()
+    val timeFilter by vm.timeFilter.collectAsStateWithLifecycle()
+    val clipboardFilter by vm.clipboardFilter.collectAsStateWithLifecycle()
+    val selectedKeys by vm.selection.collectAsStateWithLifecycle()
+    val sessions by vm.sessions.collectAsStateWithLifecycle()
+    val deletedItems by vm.deleted.collectAsStateWithLifecycle()
+    val clipboardItems by vm.clipboard.collectAsStateWithLifecycle()
+    val historyBadge by vm.historyCount.collectAsStateWithLifecycle()
+    val deletedBadge by vm.deletedCount.collectAsStateWithLifecycle()
+    val clipboardBadge by vm.clipboardCount.collectAsStateWithLifecycle()
+    val themeConfig by app.themePreferences.themeFlow.collectAsStateWithLifecycle(
+        initialValue = KeyboardThemeConfig()
+    )
+
+    val hasSelection = selectedKeys.isNotEmpty()
+    val supportsSearch = activeTab != TAB_THEMES
+    val supportsFilter = activeTab == TAB_HISTORY || activeTab == TAB_DELETED
+    val anyFilterActive = dateRange.isActive || timeFilter.isActive || searchQuery.isNotBlank()
+
+    fun selectTab(nextTab: Int) {
+        if (nextTab == activeTab) return
+        vm.clearSelection()
+        activeTab = nextTab
+    }
+
+    BackHandler(enabled = hasSelection || isSearchOpen) {
+        if (hasSelection) {
             vm.clearSelection()
         } else {
-            searchActive = false
+            isSearchOpen = false
             vm.setSearch("")
         }
     }
 
-    val keysForTab: List<String> = when (selectedTab) {
+    val selectableKeys: List<String> = when (activeTab) {
         TAB_HISTORY -> sessions.orEmpty().map { it.latest.sessionId }
-        TAB_DELETED -> deleted.orEmpty().map { it.id.toString() }
-        else -> clips.orEmpty().map { it.id.toString() }
+        TAB_DELETED -> deletedItems.orEmpty().map { it.id.toString() }
+        else -> clipboardItems.orEmpty().map { it.id.toString() }
     }
 
-    fun copySelected() {
-        val texts: List<String> = when (selectedTab) {
-            TAB_HISTORY -> vm.textsForSessions(selection)
-            TAB_DELETED -> deleted.orEmpty().filter { it.id.toString() in selection }.map { it.deletedText }
-            else -> clips.orEmpty().filter { it.id.toString() in selection }.map { it.text }
+    fun copySelectedItems() {
+        val payload = when (activeTab) {
+            TAB_HISTORY -> vm.textsForSessions(selectedKeys)
+            TAB_DELETED -> deletedItems.orEmpty()
+                .filter { it.id.toString() in selectedKeys }
+                .map { it.deletedText }
+            else -> clipboardItems.orEmpty()
+                .filter { it.id.toString() in selectedKeys }
+                .map { it.text }
         }
-        copyToClipboard(context, texts.joinToString("\n\n"), "Copied ${texts.size} item(s)")
+        copyToClipboard(context, payload.joinToString("\n\n"), "Copied ${payload.size} item(s)")
         vm.clearSelection()
     }
 
-    fun deleteSelected() {
-        val chosen = selection
-        scope.launch {
-            val undo = when (selectedTab) {
-                TAB_HISTORY -> vm.deleteSessions(chosen.toList())
-                TAB_DELETED -> vm.deleteVaultItems(chosen.mapNotNull { it.toLongOrNull() })
-                else -> vm.deleteClips(chosen.mapNotNull { it.toLongOrNull() })
+    fun deleteSelectedItems() {
+        val targetKeys = selectedKeys.toList()
+        coroutineScope.launch {
+            val undoAction = when (activeTab) {
+                TAB_HISTORY -> vm.deleteSessions(targetKeys)
+                TAB_DELETED -> vm.deleteVaultItems(targetKeys.mapNotNull { it.toLongOrNull() })
+                else -> vm.deleteClips(targetKeys.mapNotNull { it.toLongOrNull() })
             }
             vm.clearSelection()
-            host.announce("Deleted ${chosen.size} item(s)", undo)
+            undoHost.announce("Deleted ${targetKeys.size} item(s)", undoAction)
         }
     }
 
-    // ── dialogs ──
-    if (showDatePicker) {
+    if (isDateDialogOpen) {
         DateRangeDialog(
             initial = dateRange,
-            onApply = { from, to ->
-                vm.setDateRange(from, to)
-                showDatePicker = false
+            onApply = { start, end ->
+                vm.setDateRange(start, end)
+                isDateDialogOpen = false
             },
             onClear = {
                 vm.clearDateRange()
-                showDatePicker = false
+                isDateDialogOpen = false
             },
-            onDismiss = { showDatePicker = false }
+            onDismiss = { isDateDialogOpen = false }
         )
     }
-    if (showTimePicker) {
+
+    if (isTimeDialogOpen) {
         TimeCutoffDialog(
             initialMinutes = timeFilter.afterMinutes,
             onApply = { minutes ->
                 vm.setTimeFilter(TimeFilter(TimeFilterMode.CUSTOM, minutes))
-                showTimePicker = false
+                isTimeDialogOpen = false
             },
             onReset = {
                 vm.setTimeFilter(TimeFilter())
-                showTimePicker = false
+                isTimeDialogOpen = false
             },
-            onDismiss = { showTimePicker = false }
+            onDismiss = { isTimeDialogOpen = false }
         )
     }
-    if (confirmClearAll) {
-        val what = if (selectedTab == TAB_HISTORY) "typing history" else "deleted vault"
+
+    if (isClearConfirmOpen) {
+        val sectionName = if (activeTab == TAB_HISTORY) "typing history" else "deleted vault"
         AlertDialog(
-            onDismissRequest = { confirmClearAll = false },
-            title = { Text("Clear $what?") },
-            text = { Text("Everything in the $what will be removed. You can undo right after.") },
+            onDismissRequest = { isClearConfirmOpen = false },
+            title = { Text("Clear $sectionName?") },
+            text = { Text("Everything in the $sectionName will be removed. You can undo right after.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmClearAll = false
-                    showFilterSheet = false
-                    scope.launch {
-                        val undo = if (selectedTab == TAB_HISTORY) vm.clearHistory() else vm.clearDeletedVault()
-                        host.announce("Cleared $what", undo)
+                TextButton(
+                    onClick = {
+                        isClearConfirmOpen = false
+                        isFilterOpen = false
+                        coroutineScope.launch {
+                            val undoAction = if (activeTab == TAB_HISTORY) {
+                                vm.clearHistory()
+                            } else {
+                                vm.clearDeletedVault()
+                            }
+                            undoHost.announce("Cleared $sectionName", undoAction)
+                        }
                     }
-                }) { Text("Clear") }
+                ) {
+                    Text("Clear")
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = { isClearConfirmOpen = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
-    if (showFilterSheet && filterable) {
+
+    if (isFilterOpen && supportsFilter) {
         FilterSheet(
-            clearLabel = if (selectedTab == TAB_HISTORY) "Clear all typing history" else "Clear deleted vault",
+            clearLabel = if (activeTab == TAB_HISTORY) "Clear all typing history" else "Clear deleted vault",
             dateRange = dateRange,
             timeFilter = timeFilter,
-            onPickDateRange = { showDatePicker = true },
+            onPickDateRange = { isDateDialogOpen = true },
             onClearDateRange = { vm.clearDateRange() },
             onTimeFilter = { mode -> vm.setTimeFilter(TimeFilter(mode, timeFilter.afterMinutes)) },
-            onPickCustomTime = { showTimePicker = true },
+            onPickCustomTime = { isTimeDialogOpen = true },
             onReset = { vm.resetFilters() },
-            onClearAll = { confirmClearAll = true },
-            onDismiss = { showFilterSheet = false }
+            onClearAll = { isClearConfirmOpen = true },
+            onDismiss = { isFilterOpen = false }
         )
     }
 
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
         topBar = {
             when {
-                inSelection -> SelectionTopBar(
-                    count = selection.size,
-                    onClose = { vm.clearSelection() },
-                    onSelectAll = { vm.selectAll(keysForTab) },
-                    onCopy = { copySelected() },
-                    onDelete = { deleteSelected() }
+                hasSelection -> SelectionAppBar(
+                    selectedCount = selectedKeys.size,
+                    onCancel = { vm.clearSelection() },
+                    onSelectAll = { vm.selectAll(selectableKeys) },
+                    onCopy = { copySelectedItems() },
+                    onDelete = { deleteSelectedItems() }
                 )
-                searchActive && searchable -> SearchTopBar(
-                    query = query,
+                isSearchOpen && supportsSearch -> SearchAppBar(
+                    query = searchQuery,
                     onQueryChange = { vm.setSearch(it) },
                     onClose = {
-                        searchActive = false
+                        isSearchOpen = false
                         vm.setSearch("")
                     }
                 )
-                else -> DefaultTopBar(
-                    scrollBehavior = scrollBehavior,
-                    showSearch = searchable,
-                    showFilter = filterable,
-                    filterActive = dateRange.isActive || timeFilter.isActive,
-                    onSearch = { searchActive = true },
-                    onFilter = { showFilterSheet = true },
-                    onEnable = { openEnableScreen(context) },
-                    onSwitch = { openSwitcher(context) }
+                else -> MainAppBar(
+                    scrollBehavior = topBarScroll,
+                    canSearch = supportsSearch,
+                    canFilter = supportsFilter,
+                    isFilterActive = dateRange.isActive || timeFilter.isActive,
+                    onOpenSearch = { isSearchOpen = true },
+                    onOpenFilter = { isFilterOpen = true },
+                    onEnable = { launchImeSettings(context) },
+                    onSwitch = { launchImePicker(context) }
                 )
             }
         },
         bottomBar = {
             NavigationBar {
-                NavItem(
-                    selected = selectedTab == TAB_HISTORY, label = "History", count = historyCount,
-                    selectedIcon = { Icon(Icons.Filled.History, contentDescription = null) },
-                    icon = { Icon(Icons.Outlined.History, contentDescription = null) },
-                    onClick = { switchTab(TAB_HISTORY) }
+                ZeeboardNavItem(
+                    selected = activeTab == TAB_HISTORY,
+                    label = "History",
+                    badgeCount = historyBadge,
+                    activeIcon = { Icon(Icons.Filled.History, contentDescription = null) },
+                    inactiveIcon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                    onClick = { selectTab(TAB_HISTORY) }
                 )
-                NavItem(
-                    selected = selectedTab == TAB_DELETED, label = "Deleted", count = deletedCount,
-                    selectedIcon = { Icon(Icons.Filled.DeleteSweep, contentDescription = null) },
-                    icon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
-                    onClick = { switchTab(TAB_DELETED) }
+                ZeeboardNavItem(
+                    selected = activeTab == TAB_DELETED,
+                    label = "Deleted",
+                    badgeCount = deletedBadge,
+                    activeIcon = { Icon(Icons.Filled.DeleteSweep, contentDescription = null) },
+                    inactiveIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
+                    onClick = { selectTab(TAB_DELETED) }
                 )
-                NavItem(
-                    selected = selectedTab == TAB_CLIPBOARD, label = "Clipboard", count = clipboardCount,
-                    selectedIcon = { Icon(Icons.Filled.ContentPaste, contentDescription = null) },
-                    icon = { Icon(Icons.Outlined.ContentPaste, contentDescription = null) },
-                    onClick = { switchTab(TAB_CLIPBOARD) }
+                ZeeboardNavItem(
+                    selected = activeTab == TAB_CLIPBOARD,
+                    label = "Clipboard",
+                    badgeCount = clipboardBadge,
+                    activeIcon = { Icon(Icons.Filled.ContentPaste, contentDescription = null) },
+                    inactiveIcon = { Icon(Icons.Outlined.ContentPaste, contentDescription = null) },
+                    onClick = { selectTab(TAB_CLIPBOARD) }
                 )
-                NavItem(
-                    selected = selectedTab == TAB_THEMES, label = "Themes", count = 0,
-                    selectedIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
-                    icon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
-                    onClick = { switchTab(TAB_THEMES) }
+                ZeeboardNavItem(
+                    selected = activeTab == TAB_THEMES,
+                    label = "Themes",
+                    badgeCount = 0,
+                    activeIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+                    inactiveIcon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
+                    onClick = { selectTab(TAB_THEMES) }
                 )
             }
         },
-        snackbarHost = { SnackbarHost(snackbar) }
-    ) { padding: PaddingValues ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            AnimatedVisibility(visible = imeStatus != ImeStatus.ACTIVE) {
-                SetupBanner(
-                    status = imeStatus,
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { innerPadding: PaddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            AnimatedVisibility(visible = keyboardState != KeyboardState.ACTIVE) {
+                KeyboardSetupCard(
+                    state = keyboardState,
                     onAction = {
-                        if (imeStatus == ImeStatus.NOT_ENABLED) openEnableScreen(context) else openSwitcher(context)
+                        if (keyboardState == KeyboardState.DISABLED) {
+                            launchImeSettings(context)
+                        } else {
+                            launchImePicker(context)
+                        }
                     }
                 )
             }
 
-            if (filterable && (dateRange.isActive || timeFilter.isActive)) {
+            if (supportsFilter && (dateRange.isActive || timeFilter.isActive)) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (dateRange.fromTs != null) {
                         item {
-                            val to = dateRange.toTs ?: dateRange.fromTs
+                            val endTs = dateRange.toTs ?: dateRange.fromTs
                             InputChip(
                                 selected = true,
                                 onClick = { vm.clearDateRange() },
-                                label = { Text("${formatDateOnly(dateRange.fromTs!!)} – ${formatDateOnly(to!!)}") },
-                                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp)) }
+                                label = {
+                                    Text("${formatDateOnly(dateRange.fromTs!!)} - ${formatDateOnly(endTs!!)}")
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Remove date filter",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             )
                         }
                     }
                     if (timeFilter.isActive) {
                         item {
-                            val label = if (timeFilter.mode == TimeFilterMode.CUSTOM) {
+                            val chipText = if (timeFilter.mode == TimeFilterMode.CUSTOM) {
                                 "After ${formatMinutesOfDay(timeFilter.afterMinutes)}"
                             } else {
                                 timeFilter.mode.label
@@ -385,35 +451,55 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel) {
                             InputChip(
                                 selected = true,
                                 onClick = { vm.setTimeFilter(TimeFilter()) },
-                                label = { Text(label) },
-                                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp)) }
+                                label = { Text(chipText) },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Remove time filter",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             )
                         }
                     }
                 }
             }
 
-            Crossfade(targetState = selectedTab, label = "tabs", modifier = Modifier.weight(1f)) { tab ->
-                when (tab) {
+            Crossfade(
+                targetState = activeTab,
+                label = "zeeboard_tab_transition",
+                modifier = Modifier.weight(1f)
+            ) { currentTab ->
+                when (currentTab) {
                     TAB_HISTORY -> HistoryScreen(
-                        vm = vm, host = host, sessions = sessions, selection = selection,
-                        hasActiveFilter = hasActiveFilter
+                        vm = vm,
+                        host = undoHost,
+                        sessions = sessions,
+                        selection = selectedKeys,
+                        hasActiveFilter = anyFilterActive
                     )
                     TAB_DELETED -> DeletedScreen(
-                        vm = vm, host = host, items = deleted, selection = selection,
-                        hasActiveFilter = hasActiveFilter
+                        vm = vm,
+                        host = undoHost,
+                        items = deletedItems,
+                        selection = selectedKeys,
+                        hasActiveFilter = anyFilterActive
                     )
                     TAB_CLIPBOARD -> ClipboardScreen(
-                        vm = vm, host = host, clips = clips, selection = selection,
-                        tierFilter = clipFilter, hasSearch = query.isNotBlank()
+                        vm = vm,
+                        host = undoHost,
+                        clips = clipboardItems,
+                        selection = selectedKeys,
+                        tierFilter = clipboardFilter,
+                        hasSearch = searchQuery.isNotBlank()
                     )
                     else -> ThemesScreen(
-                        currentTheme = currentTheme,
-                        onPreset = { preset -> scope.launch { app.themePreferences.setPreset(preset) } },
-                        onShowNumberRow = { show -> scope.launch { app.themePreferences.setShowNumberRow(show) } },
-                        onApplyCustom = { config ->
-                            scope.launch { app.themePreferences.saveCustomTheme(config) }
-                            host.announce("Custom theme applied")
+                        currentTheme = themeConfig,
+                        onPreset = { preset -> coroutineScope.launch { app.themePreferences.setPreset(preset) } },
+                        onShowNumberRow = { show -> coroutineScope.launch { app.themePreferences.setShowNumberRow(show) } },
+                        onApplyCustom = { customConfig ->
+                            coroutineScope.launch { app.themePreferences.saveCustomTheme(customConfig) }
+                            undoHost.announce("Custom theme applied")
                         }
                     )
                 }
@@ -422,16 +508,14 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel) {
     }
 }
 
-// ───────────────────────────── Top bars ─────────────────────────────
-
 @Composable
-private fun DefaultTopBar(
+private fun MainAppBar(
     scrollBehavior: TopAppBarScrollBehavior,
-    showSearch: Boolean,
-    showFilter: Boolean,
-    filterActive: Boolean,
-    onSearch: () -> Unit,
-    onFilter: () -> Unit,
+    canSearch: Boolean,
+    canFilter: Boolean,
+    isFilterActive: Boolean,
+    onOpenSearch: () -> Unit,
+    onOpenFilter: () -> Unit,
     onEnable: () -> Unit,
     onSwitch: () -> Unit
 ) {
@@ -463,26 +547,37 @@ private fun DefaultTopBar(
             }
         },
         actions = {
-            if (showSearch) {
-                IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, contentDescription = "Search") }
+            if (canSearch) {
+                IconButton(onClick = onOpenSearch) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search")
+                }
             }
-            if (showFilter) {
-                IconButton(onClick = onFilter) {
-                    BadgedBox(badge = { if (filterActive) Badge() }) {
+            if (canFilter) {
+                IconButton(onClick = onOpenFilter) {
+                    BadgedBox(badge = { if (isFilterActive) Badge() }) {
                         Icon(Icons.Filled.FilterList, contentDescription = "Filter")
                     }
                 }
             }
-            TextButton(onClick = onEnable, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Enable") }
-            TextButton(onClick = onSwitch, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Switch") }
+            TextButton(onClick = onEnable, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("Enable")
+            }
+            TextButton(onClick = onSwitch, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("Switch")
+            }
         }
     )
 }
 
 @Composable
-private fun SearchTopBar(query: String, onQueryChange: (String) -> Unit, onClose: () -> Unit) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+private fun SearchAppBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
     TopAppBar(
         navigationIcon = {
             IconButton(onClick = onClose) {
@@ -493,7 +588,7 @@ private fun SearchTopBar(query: String, onQueryChange: (String) -> Unit, onClose
             TextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Search words, apps, snippets…") },
+                placeholder = { Text("Search words, apps, snippets...") },
                 singleLine = true,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -501,13 +596,15 @@ private fun SearchTopBar(query: String, onQueryChange: (String) -> Unit, onClose
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
             )
         },
         actions = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Clear")
+                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
                 }
             }
         }
@@ -515,34 +612,44 @@ private fun SearchTopBar(query: String, onQueryChange: (String) -> Unit, onClose
 }
 
 @Composable
-private fun SelectionTopBar(
-    count: Int,
-    onClose: () -> Unit,
+private fun SelectionAppBar(
+    selectedCount: Int,
+    onCancel: () -> Unit,
     onSelectAll: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit
 ) {
     TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        ),
         navigationIcon = {
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Cancel selection") }
+            IconButton(onClick = onCancel) {
+                Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
+            }
         },
-        title = { Text("$count selected") },
+        title = { Text("$selectedCount selected") },
         actions = {
-            IconButton(onClick = onSelectAll) { Icon(Icons.Filled.SelectAll, contentDescription = "Select all") }
-            IconButton(onClick = onCopy) { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy") }
-            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
+            IconButton(onClick = onSelectAll) {
+                Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
+            }
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy")
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Filled.Delete, contentDescription = "Delete")
+            }
         }
     )
 }
 
 @Composable
-private fun NavItem(
+private fun RowScope.ZeeboardNavItem(
     selected: Boolean,
     label: String,
-    count: Int,
-    selectedIcon: @Composable () -> Unit,
-    icon: @Composable () -> Unit,
+    badgeCount: Int,
+    activeIcon: @Composable () -> Unit,
+    inactiveIcon: @Composable () -> Unit,
     onClick: () -> Unit
 ) {
     NavigationBarItem(
@@ -551,10 +658,12 @@ private fun NavItem(
         icon = {
             BadgedBox(
                 badge = {
-                    if (count > 0) Badge { Text(if (count > 99) "99+" else count.toString()) }
+                    if (badgeCount > 0) {
+                        Badge { Text(if (badgeCount > 99) "99+" else badgeCount.toString()) }
+                    }
                 }
             ) {
-                if (selected) selectedIcon() else icon()
+                if (selected) activeIcon() else inactiveIcon()
             }
         },
         label = { Text(label) }
@@ -562,7 +671,10 @@ private fun NavItem(
 }
 
 @Composable
-private fun SetupBanner(status: ImeStatus, onAction: () -> Unit) {
+private fun KeyboardSetupCard(
+    state: KeyboardState,
+    onAction: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -581,13 +693,17 @@ private fun SetupBanner(status: ImeStatus, onAction: () -> Unit) {
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text = if (status == ImeStatus.NOT_ENABLED) "Zeeboard isn't enabled yet" else "Zeeboard isn't your active keyboard",
+                text = if (state == KeyboardState.DISABLED) {
+                    "Zeeboard isn't enabled yet"
+                } else {
+                    "Zeeboard isn't your active keyboard"
+                },
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = onAction) {
-                Text(if (status == ImeStatus.NOT_ENABLED) "Enable" else "Switch")
+                Text(if (state == KeyboardState.DISABLED) "Enable" else "Switch")
             }
         }
     }
