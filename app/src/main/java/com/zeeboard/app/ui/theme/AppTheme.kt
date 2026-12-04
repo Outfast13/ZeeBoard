@@ -90,6 +90,7 @@ private val LightFallback = lightColorScheme(
 fun ZeeboardMaterialTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    amoled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -99,5 +100,18 @@ fun ZeeboardMaterialTheme(
         darkTheme -> DarkFallback
         else -> LightFallback
     }
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    val finalScheme = if (darkTheme && amoled) {
+        colorScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0A0A0A),
+            surfaceContainer = Color(0xFF101010),
+            surfaceContainerHigh = Color(0xFF181818),
+            surfaceContainerHighest = Color(0xFF202020)
+        )
+    } else {
+        colorScheme
+    }
+    MaterialTheme(colorScheme = finalScheme, content = content)
 }

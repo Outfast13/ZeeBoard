@@ -57,6 +57,7 @@ import com.zeeboard.app.theme.colorToHex
 import com.zeeboard.app.theme.deriveSpecialKeyColor
 import com.zeeboard.app.theme.parseHexColorOrNull
 import com.zeeboard.app.theme.presetToConfig
+import com.zeeboard.app.theme.rememberResolvedTheme
 
 private val AccentSwatches = listOf(
     0xFF8AB4F8, 0xFF1A73E8, 0xFF64B5F6, 0xFF7AA2F7, 0xFF81C995,
@@ -71,25 +72,26 @@ fun ThemesScreen(
     onApplyCustom: (KeyboardThemeConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var bgHex by remember { mutableStateOf(colorToHex(currentTheme.backgroundColor)) }
-    var keyHex by remember { mutableStateOf(colorToHex(currentTheme.keyFillColor)) }
-    var textHex by remember { mutableStateOf(colorToHex(currentTheme.keyTextColor)) }
-    var accentHex by remember { mutableStateOf(colorToHex(currentTheme.accentColor)) }
-    var radius by remember { mutableFloatStateOf(currentTheme.keyCornerRadiusDp) }
-    var borders by remember { mutableStateOf(currentTheme.showKeyBorders) }
+    val resolved = rememberResolvedTheme(currentTheme)
+    var bgHex by remember { mutableStateOf(colorToHex(resolved.backgroundColor)) }
+    var keyHex by remember { mutableStateOf(colorToHex(resolved.keyFillColor)) }
+    var textHex by remember { mutableStateOf(colorToHex(resolved.keyTextColor)) }
+    var accentHex by remember { mutableStateOf(colorToHex(resolved.accentColor)) }
+    var radius by remember { mutableFloatStateOf(resolved.keyCornerRadiusDp) }
+    var borders by remember { mutableStateOf(resolved.showKeyBorders) }
 
     // Selecting a preset (or saving) re-seeds the studio so it always starts from what is active.
     LaunchedEffect(
-        currentTheme.preset, currentTheme.backgroundColor, currentTheme.keyFillColor,
-        currentTheme.keyTextColor, currentTheme.accentColor, currentTheme.keyCornerRadiusDp,
-        currentTheme.showKeyBorders
+        currentTheme.preset, resolved.backgroundColor, resolved.keyFillColor,
+        resolved.keyTextColor, resolved.accentColor, resolved.keyCornerRadiusDp,
+        resolved.showKeyBorders
     ) {
-        bgHex = colorToHex(currentTheme.backgroundColor)
-        keyHex = colorToHex(currentTheme.keyFillColor)
-        textHex = colorToHex(currentTheme.keyTextColor)
-        accentHex = colorToHex(currentTheme.accentColor)
-        radius = currentTheme.keyCornerRadiusDp
-        borders = currentTheme.showKeyBorders
+        bgHex = colorToHex(resolved.backgroundColor)
+        keyHex = colorToHex(resolved.keyFillColor)
+        textHex = colorToHex(resolved.keyTextColor)
+        accentHex = colorToHex(resolved.accentColor)
+        radius = resolved.keyCornerRadiusDp
+        borders = resolved.showKeyBorders
     }
 
     val bg = parseHexColorOrNull(bgHex)
@@ -100,11 +102,11 @@ fun ThemesScreen(
 
     val studioConfig = KeyboardThemeConfig(
         preset = ThemePreset.CUSTOM,
-        backgroundColor = bg ?: currentTheme.backgroundColor,
-        keyFillColor = key ?: currentTheme.keyFillColor,
-        specialKeyFillColor = deriveSpecialKeyColor(key ?: currentTheme.keyFillColor, bg ?: currentTheme.backgroundColor),
-        keyTextColor = text ?: currentTheme.keyTextColor,
-        accentColor = accent ?: currentTheme.accentColor,
+        backgroundColor = bg ?: resolved.backgroundColor,
+        keyFillColor = key ?: resolved.keyFillColor,
+        specialKeyFillColor = deriveSpecialKeyColor(key ?: resolved.keyFillColor, bg ?: resolved.backgroundColor),
+        keyTextColor = text ?: resolved.keyTextColor,
+        accentColor = accent ?: resolved.accentColor,
         keyCornerRadiusDp = radius,
         showKeyBorders = borders,
         showNumberRow = currentTheme.showNumberRow
@@ -217,12 +219,12 @@ fun ThemesScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(
                                 onClick = {
-                                    bgHex = colorToHex(currentTheme.backgroundColor)
-                                    keyHex = colorToHex(currentTheme.keyFillColor)
-                                    textHex = colorToHex(currentTheme.keyTextColor)
-                                    accentHex = colorToHex(currentTheme.accentColor)
-                                    radius = currentTheme.keyCornerRadiusDp
-                                    borders = currentTheme.showKeyBorders
+                                    bgHex = colorToHex(resolved.backgroundColor)
+                                    keyHex = colorToHex(resolved.keyFillColor)
+                                    textHex = colorToHex(resolved.keyTextColor)
+                                    accentHex = colorToHex(resolved.accentColor)
+                                    radius = resolved.keyCornerRadiusDp
+                                    borders = resolved.showKeyBorders
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -268,6 +270,7 @@ private fun ColorField(label: String, value: String, parsed: Color?, onChange: (
 
 @Composable
 private fun PresetCard(preset: ThemePreset, config: KeyboardThemeConfig, selected: Boolean, onClick: () -> Unit) {
+    val shown = rememberResolvedTheme(config)
     Column(
         modifier = Modifier
             .width(148.dp)
@@ -280,7 +283,7 @@ private fun PresetCard(preset: ThemePreset, config: KeyboardThemeConfig, selecte
             .padding(10.dp)
     ) {
         Box {
-            KeyboardPreview(config = config.copy(showNumberRow = false), compact = true)
+            KeyboardPreview(config = shown.copy(showNumberRow = false), compact = true)
             if (selected) {
                 Box(
                     modifier = Modifier

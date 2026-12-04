@@ -1,49 +1,44 @@
 package com.zeeboard.app.ime
 
 import android.view.inputmethod.EditorInfo
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCapslock
-import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -51,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,225 +55,243 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeeboard.app.data.ClipboardItemEntity
-import com.zeeboard.app.data.ClipboardTier
 import com.zeeboard.app.data.DeletedTextEntity
 import com.zeeboard.app.data.TypingHistoryEntity
+import com.zeeboard.app.settings.KeyboardSettings
+import com.zeeboard.app.settings.OneHandedMode
 import com.zeeboard.app.theme.KeyboardThemeConfig
-import kotlinx.coroutines.CoroutineScope
+import com.zeeboard.app.theme.rememberResolvedTheme
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlin.math.abs
+import java.io.File
+import kotlin.math.max
+import kotlin.math.roundToInt
 
-private enum class KeyboardPanel {
-    KEYS,
-    HISTORY,
-    DELETED,
-    CLIPBOARD
-}
+internal enum class KeyboardPanel { KEYS, HISTORY, DELETED, CLIPBOARD, EMOJI, TEXT_EDIT }
 
-private enum class KeyLayer {
-    ALPHA,
-    SYMBOLS,
-    SYMBOLS_ALT
-}
+private enum class KeyLayer { ALPHA, SYMBOLS, SYMBOLS_ALT }
 
-private val KEY_HEIGHT = 46.dp
-private val NUMBER_ROW_HEIGHT = 38.dp
-private val ROW_GAP = 6.dp
 private const val QUICK_RESTORE_TIMEOUT_MS = 20_000L
 
 @Composable
 fun ZeeboardKeyboardView(
-    theme: KeyboardThemeConfig,
+    theme themeIn: KeyboardThemeConfig,
+    settings: KeyboardSettings,
+    keyboardKind: KeyboardKind,
     typingHistory: List<TypingHistoryEntity>,
     deletedVault: List<DeletedTextEntity>,
     clipboardItems: List<ClipboardItemEntity>,
+    recentEmoji: List<String>,
+    gifs: List<File>,
+    suggestions: List<String>,
+    currentWord: String,
+    glideDecoder: GlideDecoder,
     quickRestoreDeleted: String?,
     isIncognito: Boolean,
-    isSensitiveField: Boolean = false,
-    imeAction: Int = EditorInfo.IME_ACTION_NONE,
-    onToggleIncognito: () -> Unit,
-    onDismissQuickRestore: () -> Unit,
-    onCommitText: (String) -> Unit,
-    onDeleteBackward: () -> Unit,
-    onDeleteWordBackward: () -> Unit,
-    onCursorMove: (Int) -> Unit,
-    onEnterAction: () -> Unit,
-    onReplaceAllText: (String) -> Unit,
-    onTogglePinClip: (Long, Boolean) -> Unit,
-    onSaveClipToVault: (Long) -> Unit,
-    onOpenCompanionApp: () -> Unit
+    isSensitiveField: Boolean,
+    imeAction: Int,
+    shouldCapitalize: Boolean,
+    voiceListening: Boolean,
+    voiceMessage: String?,
+    actions: KeyboardActions
 ) {
+    val theme = rememberResolvedTheme(themeIn)
     var activePanel by remember { mutableStateOf(KeyboardPanel.KEYS) }
     var keyLayer by remember { mutableStateOf(KeyLayer.ALPHA) }
     var isShifted by remember { mutableStateOf(false) }
     var isCapsLock by remember { mutableStateOf(false) }
 
-    // The quick-restore pill disappears on its own so it never lingers in an unrelated field.
     LaunchedEffect(quickRestoreDeleted) {
         if (quickRestoreDeleted != null) {
             delay(QUICK_RESTORE_TIMEOUT_MS)
-            onDismissQuickRestore()
+            actions.dismissQuickRestore()
         }
     }
+    LaunchedEffect(shouldCapitalize) {
+        if (shouldCapitalize && !isCapsLock && keyLayer == KeyLayer.ALPHA) isShifted = true
+    }
 
-    // Every panel is exactly as tall as the key grid so the keyboard never jumps when switching tabs.
-    val gridHeight: Dp = (if (theme.showNumberRow) NUMBER_ROW_HEIGHT + ROW_GAP else 0.dp) +
-        KEY_HEIGHT * 4 + ROW_GAP * 3
+    val keyHeight = theme.keyHeightDp.dp * settings.heightScale
+    val numberRowHeight = (theme.keyHeightDp * 0.82f).dp * settings.heightScale
+    val gridHeight: Dp = (if (theme.showNumberRow) numberRowHeight + theme.rowGapDp.dp else 0.dp) +
+        keyHeight * 4 + theme.rowGapDp.dp * 3
 
-    val isLoggingPaused = isIncognito || isSensitiveField
+    val scope = rememberCoroutineScope()
+    val geometry = remember { KeyGeometry() }
+    val preview = remember { KeyPreviewState() }
+    val trail = remember { mutableStateListOf<Offset>() }
+    val decoder = glideDecoder
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val env = remember(settings, actions, keyHeight, touchSlop, decoder) {
+        KeyEnv(settings, actions, scope, geometry, preview, trail, decoder, keyHeight, touchSlop)
+    }
+    env.shifted = isShifted || isCapsLock
 
-    Column(
+    val alignment = when (settings.oneHanded) {
+        OneHandedMode.LEFT -> Alignment.BottomStart
+        OneHandedMode.RIGHT -> Alignment.BottomEnd
+        OneHandedMode.OFF -> Alignment.BottomCenter
+    }
+    val widthFraction = if (settings.oneHanded == OneHandedMode.OFF) 1f else 0.84f
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(theme.backgroundColor)
-            .navigationBarsPadding()
-            .padding(bottom = 4.dp)
     ) {
-        KeyboardToolbar(
-            theme = theme,
-            activePanel = activePanel,
-            quickRestoreDeleted = quickRestoreDeleted,
-            isIncognito = isIncognito,
-            isLoggingPaused = isLoggingPaused,
-            onSelectPanel = { panel ->
-                activePanel = if (panel == KeyboardPanel.KEYS || activePanel == panel) KeyboardPanel.KEYS else panel
-            },
-            onToggleIncognito = onToggleIncognito,
-            onRestore = {
-                quickRestoreDeleted?.let { onCommitText(it) }
-                onDismissQuickRestore()
-            },
-            onDismissQuickRestore = onDismissQuickRestore,
-            onOpenCompanionApp = onOpenCompanionApp
-        )
-
-        when (activePanel) {
-            KeyboardPanel.KEYS -> {
-                QwertyKeyGrid(
+        Column(
+            modifier = Modifier
+                .align(alignment)
+                .fillMaxWidth(widthFraction)
+                .navigationBarsPadding()
+                .padding(bottom = 4.dp + settings.bottomPaddingDp.dp)
+        ) {
+            if (activePanel == KeyboardPanel.TEXT_EDIT) {
+                TextEditingPanel(
                     theme = theme,
-                    layer = keyLayer,
-                    isShifted = isShifted || isCapsLock,
-                    isCapsLock = isCapsLock,
-                    imeAction = imeAction,
-                    onKeyPress = { char ->
-                        onCommitText(char)
-                        if (isShifted && !isCapsLock) isShifted = false
-                    },
-                    onToggleShiftOrAltSymbols = {
-                        when (keyLayer) {
-                            KeyLayer.ALPHA -> {
-                                if (isShifted) {
-                                    isCapsLock = true
-                                    isShifted = false
-                                } else if (isCapsLock) {
-                                    isCapsLock = false
-                                } else {
-                                    isShifted = true
-                                }
-                            }
-                            KeyLayer.SYMBOLS -> keyLayer = KeyLayer.SYMBOLS_ALT
-                            KeyLayer.SYMBOLS_ALT -> keyLayer = KeyLayer.SYMBOLS
-                        }
-                    },
-                    onToggleLayer = {
-                        keyLayer = if (keyLayer == KeyLayer.ALPHA) KeyLayer.SYMBOLS else KeyLayer.ALPHA
-                    },
-                    onBackspace = onDeleteBackward,
-                    onBackspaceWordSwipe = onDeleteWordBackward,
-                    onSpaceScrub = onCursorMove,
-                    onEnter = onEnterAction
+                    env = env,
+                    height = gridHeight + 44.dp,
+                    onClose = { activePanel = KeyboardPanel.KEYS }
                 )
-            }
+            } else if (activePanel == KeyboardPanel.KEYS && settings.showSuggestions && suggestions.isNotEmpty()) {
+                SuggestionStrip(theme, currentWord, suggestions, actions)
+            } else KeyboardToolbar(
+                theme = theme,
+                settings = settings,
+                activePanel = activePanel,
+                quickRestoreDeleted = quickRestoreDeleted,
+                isIncognito = isIncognito,
+                isLoggingPaused = isIncognito || isSensitiveField,
+                voiceListening = voiceListening,
+                voiceMessage = voiceMessage,
+                actions = actions,
+                onSelectPanel = { panel ->
+                    activePanel = if (panel == KeyboardPanel.KEYS || activePanel == panel) KeyboardPanel.KEYS else panel
+                }
+            )
 
-            KeyboardPanel.HISTORY -> {
-                DrawerList(
-                    title = "Typing History",
-                    count = typingHistory.size,
-                    theme = theme,
-                    height = gridHeight,
-                    emptyText = "No typing history saved yet."
-                ) {
-                    items(typingHistory, key = { it.id }) { item ->
-                        DrawerRowCard(
-                            header = "${item.appLabel} • ${formatTime(item.timestamp)}",
-                            body = item.text,
+            when (activePanel) {
+                KeyboardPanel.TEXT_EDIT -> Unit
+                KeyboardPanel.KEYS -> {
+                    if (keyboardKind == KeyboardKind.NUMBER || keyboardKind == KeyboardKind.PHONE) {
+                        NumericPad(theme, env, keyboardKind, imeAction, gridHeight)
+                    } else {
+                        QwertyKeyGrid(
                             theme = theme,
-                            onClick = { onCommitText(item.text) }
-                        ) {
-                            DrawerTextAction(label = "Replace", theme = theme) { onReplaceAllText(item.text) }
-                        }
+                            env = env,
+                            kind = keyboardKind,
+                            layer = keyLayer,
+                            isShifted = isShifted || isCapsLock,
+                            isCapsLock = isCapsLock,
+                            imeAction = imeAction,
+                            numberRowHeight = numberRowHeight,
+                            onKeyPress = { char ->
+                                actions.commitText(char)
+                                if (isShifted && !isCapsLock) isShifted = false
+                            },
+                            onToggleShift = {
+                                when (keyLayer) {
+                                    KeyLayer.ALPHA -> {
+                                        if (isShifted) {
+                                            isCapsLock = true
+                                            isShifted = false
+                                        } else if (isCapsLock) {
+                                            isCapsLock = false
+                                        } else {
+                                            isShifted = true
+                                        }
+                                    }
+                                    KeyLayer.SYMBOLS -> keyLayer = KeyLayer.SYMBOLS_ALT
+                                    KeyLayer.SYMBOLS_ALT -> keyLayer = KeyLayer.SYMBOLS
+                                }
+                            },
+                            onToggleLayer = {
+                                keyLayer = if (keyLayer == KeyLayer.ALPHA) KeyLayer.SYMBOLS else KeyLayer.ALPHA
+                            },
+                            onOpenEmoji = { activePanel = KeyboardPanel.EMOJI }
+                        )
                     }
                 }
-            }
-
-            KeyboardPanel.DELETED -> {
-                DrawerList(
-                    title = "Deleted Vault",
-                    count = deletedVault.size,
+                KeyboardPanel.EMOJI -> EmojiPanel(
                     theme = theme,
+                    env = env,
                     height = gridHeight,
-                    emptyText = "No large deletions recorded yet."
-                ) {
-                    items(deletedVault, key = { it.id }) { item ->
-                        DrawerRowCard(
-                            header = "${item.appLabel} • ${formatTime(item.timestamp)}",
-                            body = item.deletedText,
-                            theme = theme,
-                            onClick = { onCommitText(item.deletedText) }
-                        ) {}
+                    recent = recentEmoji,
+                    gifs = gifs,
+                    onClose = { activePanel = KeyboardPanel.KEYS }
+                )
+                KeyboardPanel.HISTORY -> HistoryDrawer(theme, gridHeight, typingHistory, actions)
+                KeyboardPanel.DELETED -> DeletedDrawer(theme, gridHeight, deletedVault, actions)
+                KeyboardPanel.CLIPBOARD -> ClipboardDrawer(theme, gridHeight, clipboardItems, actions)
+            }
+        }
+
+        // Overlay: glide trail + enlarged key preview bubble. It never consumes touches.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .onGloballyPositioned { geometry.overlayOrigin = it.positionInWindow() }
+                .onSizeChanged { geometry.overlaySize = it }
+        ) {
+            if (trail.size > 1) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val path = Path()
+                    trail.forEachIndexed { i, p ->
+                        val x = p.x - geometry.overlayOrigin.x
+                        val y = p.y - geometry.overlayOrigin.y
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                     }
+                    drawPath(
+                        path = path,
+                        color = theme.accentColor.copy(alpha = 0.75f),
+                        style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
                 }
             }
-
-            KeyboardPanel.CLIPBOARD -> {
-                DrawerList(
-                    title = "Clipboard",
-                    count = clipboardItems.size,
-                    theme = theme,
-                    height = gridHeight,
-                    emptyText = "Clipboard is empty."
-                ) {
-                    items(clipboardItems, key = { it.id }) { clip ->
-                        val isPinned = clip.tier == ClipboardTier.PINNED
-                        DrawerRowCard(
-                            header = if (isPinned) "Pinned" else "Recent • ${formatTime(clip.timestamp)}",
-                            body = clip.text,
-                            theme = theme,
-                            highlighted = isPinned,
-                            onClick = { onCommitText(clip.text) }
-                        ) {
-                            DrawerIconAction(
-                                icon = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                                description = if (isPinned) "Unpin" else "Pin",
-                                tint = if (isPinned) theme.accentColor else theme.keyTextColor.copy(alpha = 0.6f)
-                            ) { onTogglePinClip(clip.id, isPinned) }
-                            DrawerIconAction(
-                                icon = Icons.Filled.Archive,
-                                description = "Move to Saved Vault",
-                                tint = theme.keyTextColor.copy(alpha = 0.7f)
-                            ) { onSaveClipToVault(clip.id) }
+            val label = preview.label
+            if (label != null && settings.keyPreview) {
+                val rect = preview.rect
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            val w = 58.dp.roundToPx()
+                            val h = 66.dp.roundToPx()
+                            val maxX = max(0, geometry.overlaySize.width - w)
+                            val x = (rect.center.x - geometry.overlayOrigin.x - w / 2f).roundToInt().coerceIn(0, maxX)
+                            val y = (rect.top - geometry.overlayOrigin.y - h - 4.dp.roundToPx()).roundToInt().coerceAtLeast(0)
+                            IntOffset(x, y)
                         }
-                    }
+                        .size(58.dp, 66.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(lerp(theme.keyFillColor, theme.accentColor, 0.22f))
+                        .border(1.dp, theme.accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = theme.keyTextColor,
+                        fontSize = (32 * settings.labelScale).sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         }
@@ -289,152 +303,148 @@ fun ZeeboardKeyboardView(
 @Composable
 private fun KeyboardToolbar(
     theme: KeyboardThemeConfig,
+    settings: KeyboardSettings,
     activePanel: KeyboardPanel,
     quickRestoreDeleted: String?,
     isIncognito: Boolean,
     isLoggingPaused: Boolean,
-    onSelectPanel: (KeyboardPanel) -> Unit,
-    onToggleIncognito: () -> Unit,
-    onRestore: () -> Unit,
-    onDismissQuickRestore: () -> Unit,
-    onOpenCompanionApp: () -> Unit
+    voiceListening: Boolean,
+    voiceMessage: String?,
+    actions: KeyboardActions,
+    onSelectPanel: (KeyboardPanel) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ToolbarTabButton(
-                icon = Icons.Filled.Keyboard,
-                contentDescription = "Keyboard",
-                selected = activePanel == KeyboardPanel.KEYS,
-                theme = theme,
-                onClick = { onSelectPanel(KeyboardPanel.KEYS) }
-            )
-            ToolbarTabButton(
-                icon = Icons.Filled.History,
-                contentDescription = "Typing History",
-                selected = activePanel == KeyboardPanel.HISTORY,
-                theme = theme,
-                onClick = { onSelectPanel(KeyboardPanel.HISTORY) }
-            )
-            ToolbarTabButton(
-                icon = Icons.Filled.DeleteSweep,
-                contentDescription = "Deleted Vault",
-                selected = activePanel == KeyboardPanel.DELETED,
-                theme = theme,
-                onClick = { onSelectPanel(KeyboardPanel.DELETED) }
-            )
-            ToolbarTabButton(
-                icon = Icons.Filled.ContentPaste,
-                contentDescription = "Clipboard",
-                selected = activePanel == KeyboardPanel.CLIPBOARD,
-                theme = theme,
-                onClick = { onSelectPanel(KeyboardPanel.CLIPBOARD) }
-            )
+        ToolbarButton(Icons.Filled.Keyboard, "Keyboard", activePanel == KeyboardPanel.KEYS, theme) {
+            onSelectPanel(KeyboardPanel.KEYS)
+        }
+        ToolbarButton(Icons.Filled.History, "Typing History", activePanel == KeyboardPanel.HISTORY, theme) {
+            onSelectPanel(KeyboardPanel.HISTORY)
+        }
+        ToolbarButton(Icons.Filled.DeleteSweep, "Deleted Vault", activePanel == KeyboardPanel.DELETED, theme) {
+            onSelectPanel(KeyboardPanel.DELETED)
+        }
+        ToolbarButton(Icons.Filled.ContentPaste, "Clipboard", activePanel == KeyboardPanel.CLIPBOARD, theme) {
+            onSelectPanel(KeyboardPanel.CLIPBOARD)
         }
 
-        if (quickRestoreDeleted != null) {
-            Surface(
-                shape = CircleShape,
-                color = theme.accentColor.copy(alpha = 0.2f),
-                modifier = Modifier.widthIn(max = 128.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clickable(onClick = onRestore)
-                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Restore,
-                        contentDescription = "Restore Deleted",
-                        tint = theme.accentColor,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                voiceMessage != null -> Surface(shape = CircleShape, color = theme.accentColor.copy(alpha = 0.2f)) {
                     Text(
-                        text = "Restore (${quickRestoreDeleted.length})",
+                        text = voiceMessage,
                         color = theme.accentColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Dismiss Restore",
-                        tint = theme.accentColor,
+                }
+                quickRestoreDeleted != null -> Surface(shape = CircleShape, color = theme.accentColor.copy(alpha = 0.2f)) {
+                    Row(
                         modifier = Modifier
-                            .size(15.dp)
-                            .clickable(onClick = onDismissQuickRestore)
+                            .clickable {
+                                actions.commitText(quickRestoreDeleted)
+                                actions.dismissQuickRestore()
+                            }
+                            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Restore (${quickRestoreDeleted.length})",
+                            color = theme.accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Dismiss Restore",
+                            tint = theme.accentColor,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clickable { actions.dismissQuickRestore() }
+                        )
+                    }
+                }
+                isLoggingPaused -> Surface(
+                    shape = CircleShape,
+                    color = theme.accentColor.copy(alpha = 0.18f),
+                    modifier = Modifier.clickable(enabled = isIncognito) { actions.toggleIncognito() }
+                ) {
+                    Text(
+                        text = "Paused",
+                        color = theme.accentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
-        } else if (isLoggingPaused) {
-            Surface(
-                shape = CircleShape,
-                color = theme.accentColor.copy(alpha = 0.18f),
-                modifier = Modifier.clickable(enabled = isIncognito, onClick = onToggleIncognito)
-            ) {
-                Text(
-                    text = "Paused",
-                    color = theme.accentColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onToggleIncognito, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.VisibilityOff,
-                    contentDescription = if (isIncognito) "Resume Logging" else "Pause Logging",
-                    tint = if (isIncognito) theme.accentColor else theme.keyTextColor.copy(alpha = 0.65f),
-                    modifier = Modifier.size(18.dp)
-                )
+        ToolbarButton(Icons.Filled.Edit, "Text editing", activePanel == KeyboardPanel.TEXT_EDIT, theme) {
+            onSelectPanel(KeyboardPanel.TEXT_EDIT)
+        }
+        if (settings.showMicKey) {
+            ToolbarButton(Icons.Filled.Mic, if (voiceListening) "Stop voice typing" else "Voice typing", voiceListening, theme) {
+                actions.toggleVoice()
             }
-            IconButton(onClick = onOpenCompanionApp, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Open Zeeboard App",
-                    tint = theme.keyTextColor.copy(alpha = 0.72f),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+        }
+        IconButton(onClick = { actions.toggleIncognito() }, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Filled.VisibilityOff,
+                contentDescription = if (isIncognito) "Resume Logging" else "Pause Logging",
+                tint = if (isIncognito) theme.accentColor else theme.keyTextColor.copy(alpha = 0.65f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        IconButton(onClick = { actions.openApp() }, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Filled.Settings,
+                contentDescription = "Open Zeeboard App",
+                tint = theme.keyTextColor.copy(alpha = 0.72f),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun ToolbarTabButton(
+private fun ToolbarButton(
     icon: ImageVector,
-    contentDescription: String,
+    description: String,
     selected: Boolean,
     theme: KeyboardThemeConfig,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .padding(horizontal = 2.dp)
-            .size(34.dp)
+            .padding(horizontal = 1.dp)
+            .size(32.dp)
             .clip(CircleShape)
             .background(if (selected) theme.accentColor.copy(alpha = 0.22f) else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
+            icon,
+            contentDescription = description,
             tint = if (selected) theme.accentColor else theme.keyTextColor.copy(alpha = 0.75f),
             modifier = Modifier.size(18.dp)
         )
@@ -443,135 +453,165 @@ private fun ToolbarTabButton(
 
 // ───────────────────────────── Key layers ─────────────────────────────
 
-private data class LayerRows(
-    val row1: List<String>,
-    val row2: List<String>,
-    val row3: List<String>
-)
+private data class LayerRows(val row1: List<String>, val row2: List<String>, val row3: List<String>)
 
-private val DIGITS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+internal val DIGITS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 
-/**
- * Every ASCII punctuation mark stays reachable whether or not the dedicated number row is on.
- * Without the number row the digits move to the top row of the symbol layer, like Gboard.
- */
+/** Every ASCII punctuation mark stays reachable with or without the dedicated number row. */
 private fun layerRows(layer: KeyLayer, hasNumberRow: Boolean): LayerRows = when (layer) {
     KeyLayer.ALPHA -> LayerRows(
-        row1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
-        row2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
-        row3 = listOf("z", "x", "c", "v", "b", "n", "m")
+        listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+        listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+        listOf("z", "x", "c", "v", "b", "n", "m")
     )
     KeyLayer.SYMBOLS -> if (hasNumberRow) {
         LayerRows(
-            row1 = listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
-            row2 = listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`"),
-            row3 = listOf("%", "^", "=", "{", "}", "[", "]")
+            listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
+            listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`"),
+            listOf("%", "^", "=", "{", "}", "[", "]")
         )
     } else {
         LayerRows(
-            row1 = DIGITS,
-            row2 = listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
-            row3 = listOf("*", "\"", "'", ":", ";", "!", "?")
+            DIGITS,
+            listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
+            listOf("*", "\"", "'", ":", ";", "!", "?")
         )
     }
     KeyLayer.SYMBOLS_ALT -> if (hasNumberRow) {
         LayerRows(
-            row1 = listOf("~", "`", "|", "•", "√", "π", "÷", "×", "¶", "∆"),
-            row2 = listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}"),
-            row3 = listOf("\\", "©", "®", "™", "✓", "<", ">")
+            listOf("~", "`", "|", "•", "√", "π", "÷", "×", "¶", "∆"),
+            listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}"),
+            listOf("\\", "©", "®", "™", "✓", "<", ">")
         )
     } else {
         LayerRows(
-            row1 = listOf("~", "`", "|", "%", "^", "=", "{", "}", "[", "]"),
-            row2 = listOf("£", "¢", "€", "¥", "°", "•", "√", "π", "÷", "×"),
-            row3 = listOf("\\", "<", ">", "©", "®", "™", "✓")
+            listOf("~", "`", "|", "%", "^", "=", "{", "}", "[", "]"),
+            listOf("£", "¢", "€", "¥", "°", "•", "√", "π", "÷", "×"),
+            listOf("\\", "<", ">", "©", "®", "™", "✓")
         )
+    }
+}
+
+/** One long-press alternate per letter (shown as a small hint, Gboard style). */
+private fun alternateFor(letter: String, hasNumberRow: Boolean): String? {
+    val numbers = mapOf("q" to "1", "w" to "2", "e" to "3", "r" to "4", "t" to "5", "y" to "6", "u" to "7", "i" to "8", "o" to "9", "p" to "0")
+    val symbols = mapOf(
+        "q" to "%", "w" to "\\", "e" to "|", "r" to "=", "t" to "[", "y" to "]", "u" to "<", "i" to ">", "o" to "{", "p" to "}",
+        "a" to "@", "s" to "#", "d" to "&", "f" to "-", "g" to "+", "h" to "(", "j" to ")", "k" to "/", "l" to "\"",
+        "z" to "*", "x" to "!", "c" to "?", "v" to ":", "b" to ";", "n" to "'", "m" to "_"
+    )
+    return if (hasNumberRow) symbols[letter] else (numbers[letter] ?: symbols[letter])
+}
+
+@Composable
+internal fun BackspaceKey(theme: KeyboardThemeConfig, env: KeyEnv, modifier: Modifier, height: Dp = env.keyHeight) {
+    KeyBase(
+        theme = theme,
+        baseColor = theme.specialKeyFillColor,
+        modifier = modifier,
+        height = height,
+        gesture = { setPressed -> backspaceGesture(env, setPressed) }
+    ) {
+        Icon(
+            Icons.AutoMirrored.Filled.Backspace,
+            contentDescription = "Backspace",
+            tint = theme.keyTextColor,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+internal fun EnterKey(theme: KeyboardThemeConfig, env: KeyEnv, imeAction: Int, modifier: Modifier, height: Dp = env.keyHeight) {
+    val icon = when (imeAction) {
+        EditorInfo.IME_ACTION_SEARCH -> Icons.Filled.Search
+        EditorInfo.IME_ACTION_SEND -> Icons.AutoMirrored.Filled.Send
+        EditorInfo.IME_ACTION_DONE -> Icons.Filled.Done
+        else -> Icons.AutoMirrored.Filled.KeyboardReturn
+    }
+    val onAccent = if (theme.accentColor.luminance() > 0.5f) Color.Black else Color.White
+    KeyBase(
+        theme = theme,
+        baseColor = theme.accentColor,
+        pressTint = onAccent,
+        cornerRadius = if (theme.enterPill) 26.dp else null,
+        modifier = modifier,
+        height = height,
+        gesture = { setPressed -> keyTapGesture(env, setPressed) { env.actions.enter() } }
+    ) {
+        Icon(icon, contentDescription = "Enter", tint = onAccent, modifier = Modifier.size(20.dp))
     }
 }
 
 @Composable
 private fun QwertyKeyGrid(
     theme: KeyboardThemeConfig,
+    env: KeyEnv,
+    kind: KeyboardKind,
     layer: KeyLayer,
     isShifted: Boolean,
     isCapsLock: Boolean,
     imeAction: Int,
+    numberRowHeight: Dp,
     onKeyPress: (String) -> Unit,
-    onToggleShiftOrAltSymbols: () -> Unit,
+    onToggleShift: () -> Unit,
     onToggleLayer: () -> Unit,
-    onBackspace: () -> Unit,
-    onBackspaceWordSwipe: () -> Unit,
-    onSpaceScrub: (Int) -> Unit,
-    onEnter: () -> Unit
+    onOpenEmoji: () -> Unit
 ) {
+    val settings = env.settings
     val rows = layerRows(layer, theme.showNumberRow)
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
     val isAlpha = layer == KeyLayer.ALPHA
 
     fun display(raw: String): String = if (isShifted && isAlpha) raw.uppercase() else raw
+
+    @Composable
+    fun CharKey(raw: String, modifier: Modifier) {
+        val ch = display(raw)
+        LetterKey(
+            label = ch,
+            theme = theme,
+            env = env,
+            modifier = modifier,
+            glideId = if (isAlpha) raw else null,
+            alt = if (isAlpha && settings.longPressAlternates) alternateFor(raw, theme.showNumberRow) else null,
+            onDown = { onKeyPress(ch) }
+        )
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(ROW_GAP)
+        verticalArrangement = Arrangement.spacedBy(theme.rowGapDp.dp)
     ) {
         if (theme.showNumberRow) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.keyGapDp.dp)) {
                 DIGITS.forEach { num ->
-                    TextKey(
+                    LetterKey(
                         label = num,
                         theme = theme,
-                        isSpecial = false,
-                        height = NUMBER_ROW_HEIGHT,
+                        env = env,
+                        height = numberRowHeight,
                         modifier = Modifier.weight(1f),
                         onDown = { onKeyPress(num) }
                     )
                 }
             }
         }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            rows.row1.forEach { raw ->
-                val ch = display(raw)
-                TextKey(
-                    label = ch,
-                    theme = theme,
-                    isSpecial = false,
-                    modifier = Modifier.weight(1f),
-                    onDown = { onKeyPress(ch) }
-                )
-            }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.keyGapDp.dp)) {
+            rows.row1.forEach { CharKey(it, Modifier.weight(1f)) }
         }
-
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = if (rows.row2.size < 10) 14.dp else 0.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(theme.keyGapDp.dp)
         ) {
-            rows.row2.forEach { raw ->
-                val ch = display(raw)
-                TextKey(
-                    label = ch,
-                    theme = theme,
-                    isSpecial = false,
-                    modifier = Modifier.weight(1f),
-                    onDown = { onKeyPress(ch) }
-                )
-            }
+            rows.row2.forEach { CharKey(it, Modifier.weight(1f)) }
         }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(theme.keyGapDp.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val shiftIcon = when {
@@ -585,476 +625,109 @@ private fun QwertyKeyGrid(
                 KeyLayer.SYMBOLS -> "=\\<"
                 KeyLayer.SYMBOLS_ALT -> "?123"
             }
-
-            TextKey(
+            SimpleKey(
                 label = shiftLabel,
+                theme = theme,
+                env = env,
+                modifier = Modifier.weight(1.5f),
                 icon = shiftIcon,
-                theme = theme,
-                isSpecial = true,
+                iconDescription = "Shift",
                 isHighlighted = isAlpha && (isCapsLock || isShifted),
-                modifier = Modifier.weight(1.35f),
-                onDown = onToggleShiftOrAltSymbols
+                onDown = onToggleShift
             )
-
-            rows.row3.forEach { raw ->
-                val ch = display(raw)
-                TextKey(
-                    label = ch,
-                    theme = theme,
-                    isSpecial = false,
-                    modifier = Modifier.weight(1f),
-                    onDown = { onKeyPress(ch) }
-                )
-            }
-
-            val latestBackspace = rememberUpdatedState(onBackspace)
-            val latestWordSwipe = rememberUpdatedState(onBackspaceWordSwipe)
-            KeyBase(
-                theme = theme,
-                baseColor = theme.specialKeyFillColor,
-                modifier = Modifier.weight(1.35f),
-                gesture = { setPressed ->
-                    backspaceGesture(
-                        haptics = haptics,
-                        scope = scope,
-                        setPressed = setPressed,
-                        onBackspace = { latestBackspace.value() },
-                        onWordSwipe = { latestWordSwipe.value() }
-                    )
-                }
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Backspace,
-                    contentDescription = "Backspace",
-                    tint = theme.keyTextColor,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            rows.row3.forEach { CharKey(it, Modifier.weight(1f)) }
+            BackspaceKey(theme, env, Modifier.weight(1.5f))
         }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(theme.keyGapDp.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextKey(
+            SimpleKey(
                 label = if (isAlpha) "?123" else "ABC",
-                theme = theme,
-                isSpecial = true,
-                modifier = Modifier.weight(1.4f),
+                theme = theme, env = env,
+                modifier = Modifier.weight(1.5f),
                 onDown = onToggleLayer
             )
-            TextKey(
-                label = ",",
-                theme = theme,
-                isSpecial = true,
+            val sideKey = when (kind) {
+                KeyboardKind.EMAIL -> "@"
+                KeyboardKind.URL -> "/"
+                else -> ","
+            }
+            SimpleKey(
+                label = sideKey, theme = theme, env = env,
                 modifier = Modifier.weight(1f),
-                onDown = { onKeyPress(",") }
+                onDown = { onKeyPress(sideKey) }
             )
+            if (settings.showEmojiKey) {
+                SimpleKey(
+                    label = "Emoji",
+                    theme = theme, env = env,
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Filled.EmojiEmotions,
+                    onDown = onOpenEmoji
+                )
+            }
 
-            val latestKeyPress = rememberUpdatedState(onKeyPress)
-            val latestScrub = rememberUpdatedState(onSpaceScrub)
-            val touchSlop = LocalViewConfiguration.current.touchSlop
             KeyBase(
                 theme = theme,
                 baseColor = theme.keyFillColor,
-                modifier = Modifier.weight(4.4f),
-                gesture = { setPressed ->
-                    spaceGesture(
-                        haptics = haptics,
-                        touchSlop = touchSlop,
-                        setPressed = setPressed,
-                        onSpace = { latestKeyPress.value(" ") },
-                        onScrub = { steps -> latestScrub.value(steps) }
-                    )
-                }
+                modifier = Modifier.weight(if (settings.showEmojiKey) 4f else 5f),
+                height = env.keyHeight,
+                gesture = { setPressed -> spaceGesture(env, setPressed) }
             ) {
-                Text(
-                    text = "Zeeboard",
-                    color = theme.keyTextColor.copy(alpha = 0.45f),
-                    fontSize = 12.sp
-                )
+                Text(theme.spaceLabel, color = theme.keyTextColor.copy(alpha = 0.5f), fontSize = 12.sp)
             }
 
-            TextKey(
-                label = ".",
-                theme = theme,
-                isSpecial = true,
+            SimpleKey(
+                label = ".", theme = theme, env = env,
                 modifier = Modifier.weight(1f),
                 onDown = { onKeyPress(".") }
             )
-
-            val enterIcon = when (imeAction) {
-                EditorInfo.IME_ACTION_SEARCH -> Icons.Filled.Search
-                EditorInfo.IME_ACTION_SEND -> Icons.AutoMirrored.Filled.Send
-                EditorInfo.IME_ACTION_DONE -> Icons.Filled.Done
-                else -> Icons.AutoMirrored.Filled.KeyboardReturn
-            }
-            val onAccent = if (theme.accentColor.luminance() > 0.5f) Color.Black else Color.White
-            val latestEnter = rememberUpdatedState(onEnter)
-            KeyBase(
-                theme = theme,
-                baseColor = theme.accentColor,
-                pressTint = onAccent,
-                modifier = Modifier.weight(1.5f),
-                gesture = { setPressed ->
-                    keyTapGesture(haptics, setPressed) { latestEnter.value() }
-                }
-            ) {
-                Icon(
-                    imageVector = enterIcon,
-                    contentDescription = "Enter",
-                    tint = onAccent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            EnterKey(theme, env, imeAction, Modifier.weight(1.5f))
         }
     }
 }
 
-// ───────────────────────────── Key primitives ─────────────────────────────
-
-/**
- * Shared key surface: one shape, one border rule and one pressed-state rule for *every* key
- * (letters, shift, backspace, space and enter) so the keyboard feels uniform.
- */
+/** Dedicated number / phone keypad shown for numeric fields. */
 @Composable
-private fun KeyBase(
+private fun NumericPad(
     theme: KeyboardThemeConfig,
-    baseColor: Color,
-    modifier: Modifier = Modifier,
-    height: Dp = KEY_HEIGHT,
-    isHighlighted: Boolean = false,
-    pressTint: Color = theme.accentColor,
-    gesture: suspend PointerInputScope.(setPressed: (Boolean) -> Unit) -> Unit,
-    content: @Composable BoxScope.() -> Unit
+    env: KeyEnv,
+    kind: KeyboardKind,
+    imeAction: Int,
+    totalHeight: Dp
 ) {
-    var pressed by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(theme.keyCornerRadiusDp.dp)
-    val fill = when {
-        pressed -> lerp(baseColor, pressTint, 0.38f)
-        isHighlighted -> lerp(baseColor, theme.accentColor, 0.3f)
-        else -> baseColor
-    }
-    val latestGesture = rememberUpdatedState(gesture)
+    val keyH = (totalHeight - theme.rowGapDp.dp * 3) / 4
+    val bottom = if (kind == KeyboardKind.PHONE) listOf("*", "0", "#") else listOf(",", "0", ".")
+    val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), bottom)
 
-    Box(
-        modifier = modifier
-            .height(height)
-            .clip(shape)
-            .background(fill)
-            .then(
-                if (theme.showKeyBorders) {
-                    Modifier.border(1.dp, theme.keyTextColor.copy(alpha = 0.14f), shape)
-                } else {
-                    Modifier
-                }
-            )
-            .pointerInput(Unit) {
-                latestGesture.value.invoke(this) { isDown -> pressed = isDown }
-            },
-        contentAlignment = Alignment.Center,
-        content = content
-    )
-}
-
-@Composable
-private fun TextKey(
-    label: String,
-    theme: KeyboardThemeConfig,
-    isSpecial: Boolean,
-    modifier: Modifier = Modifier,
-    height: Dp = KEY_HEIGHT,
-    isHighlighted: Boolean = false,
-    icon: ImageVector? = null,
-    onDown: () -> Unit
-) {
-    val haptics = LocalHapticFeedback.current
-    val latestOnDown = rememberUpdatedState(onDown)
-
-    KeyBase(
-        theme = theme,
-        baseColor = if (isSpecial) theme.specialKeyFillColor else theme.keyFillColor,
-        modifier = modifier,
-        height = height,
-        isHighlighted = isHighlighted,
-        gesture = { setPressed ->
-            keyTapGesture(haptics, setPressed) { latestOnDown.value() }
-        }
-    ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label.ifEmpty { "Shift" },
-                tint = if (isHighlighted) theme.accentColor else theme.keyTextColor,
-                modifier = Modifier.size(20.dp)
-            )
-        } else {
-            Text(
-                text = label,
-                color = if (isHighlighted) theme.accentColor else theme.keyTextColor,
-                fontSize = if (isSpecial) 14.sp else 19.sp,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
-}
-
-/** Fires on touch-down (not on release) for the lowest possible typing latency. */
-private suspend fun PointerInputScope.keyTapGesture(
-    haptics: HapticFeedback,
-    setPressed: (Boolean) -> Unit,
-    onDown: () -> Unit
-) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        setPressed(true)
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        onDown()
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) break
-        }
-        setPressed(false)
-    }
-}
-
-/** Tap deletes one character, hold repeats (accelerating), left-swipe deletes whole words. */
-private suspend fun PointerInputScope.backspaceGesture(
-    haptics: HapticFeedback,
-    scope: CoroutineScope,
-    setPressed: (Boolean) -> Unit,
-    onBackspace: () -> Unit,
-    onWordSwipe: () -> Unit
-) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        setPressed(true)
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        onBackspace()
-
-        var isSwiping = false
-        var swipeAccum = 0f
-        val repeatJob = scope.launch {
-            delay(380L)
-            var repeats = 0
-            while (!isSwiping) {
-                onBackspace()
-                repeats++
-                delay(if (repeats > 12) 35L else 55L)
-            }
-        }
-
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) break
-            swipeAccum += change.position.x - change.previousPosition.x
-            if (swipeAccum < -45f) {
-                isSwiping = true
-                repeatJob.cancel()
-                swipeAccum = 0f
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onWordSwipe()
-            }
-        }
-        repeatJob.cancel()
-        setPressed(false)
-    }
-}
-
-/** Tap inserts a space; a horizontal drag scrubs the cursor one character per 18px. */
-private suspend fun PointerInputScope.spaceGesture(
-    haptics: HapticFeedback,
-    touchSlop: Float,
-    setPressed: (Boolean) -> Unit,
-    onSpace: () -> Unit,
-    onScrub: (Int) -> Unit
-) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        setPressed(true)
-        var totalDragX = 0f
-        var scrubAccum = 0f
-        var isScrubbing = false
-
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) {
-                if (!isScrubbing) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSpace()
-                }
-                break
-            }
-            val dx = change.position.x - change.previousPosition.x
-            totalDragX += dx
-            if (!isScrubbing && abs(totalDragX) > touchSlop) {
-                isScrubbing = true
-                scrubAccum = totalDragX
-            } else if (isScrubbing) {
-                scrubAccum += dx
-            }
-            if (isScrubbing) {
-                val stepPx = 18f
-                val steps = (scrubAccum / stepPx).toInt()
-                if (steps != 0) {
-                    scrubAccum -= steps * stepPx
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onScrub(steps)
-                }
-                change.consume()
-            }
-        }
-        setPressed(false)
-    }
-}
-
-// ───────────────────────────── Drawers ─────────────────────────────
-
-@Composable
-private fun DrawerList(
-    title: String,
-    count: Int,
-    theme: KeyboardThemeConfig,
-    height: Dp,
-    emptyText: String,
-    content: LazyListScope.() -> Unit
-) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(height)
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(theme.rowGapDp.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                color = theme.accentColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Surface(
-                shape = CircleShape,
-                color = theme.accentColor.copy(alpha = 0.18f)
-            ) {
-                Text(
-                    text = count.toString(),
-                    color = theme.accentColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                )
+        Column(modifier = Modifier.weight(3f), verticalArrangement = Arrangement.spacedBy(theme.rowGapDp.dp)) {
+            rows.forEach { row ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.rowGapDp.dp)) {
+                    row.forEach { ch ->
+                        LetterKey(
+                            label = ch,
+                            theme = theme,
+                            env = env,
+                            height = keyH,
+                            alt = if (kind == KeyboardKind.PHONE && ch == "0") "+" else null,
+                            modifier = Modifier.weight(1f),
+                            onDown = { env.actions.commitText(ch) }
+                        )
+                    }
+                }
             }
         }
-        if (count == 0) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = emptyText, color = theme.keyTextColor.copy(alpha = 0.55f), fontSize = 13.sp)
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                content = content
-            )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(theme.rowGapDp.dp)) {
+            BackspaceKey(theme, env, Modifier.fillMaxWidth(), keyH)
+            EnterKey(theme, env, imeAction, Modifier.fillMaxWidth(), totalHeight - keyH - theme.rowGapDp.dp)
         }
     }
-}
-
-@Composable
-private fun DrawerRowCard(
-    header: String,
-    body: String,
-    theme: KeyboardThemeConfig,
-    highlighted: Boolean = false,
-    onClick: () -> Unit,
-    actions: @Composable RowScope.() -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (highlighted) lerp(theme.keyFillColor, theme.accentColor, 0.14f) else theme.keyFillColor,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = header,
-                    color = theme.accentColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = body,
-                    color = theme.keyTextColor,
-                    fontSize = 13.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            actions()
-        }
-    }
-}
-
-@Composable
-private fun DrawerTextAction(label: String, theme: KeyboardThemeConfig, onClick: () -> Unit) {
-    Surface(
-        shape = CircleShape,
-        color = theme.accentColor.copy(alpha = 0.18f),
-        modifier = Modifier
-            .padding(start = 8.dp, end = 6.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Text(
-            text = label,
-            color = theme.accentColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
-    }
-}
-
-@Composable
-private fun DrawerIconAction(
-    icon: ImageVector,
-    description: String,
-    tint: Color,
-    onClick: () -> Unit
-) {
-    IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = tint,
-            modifier = Modifier.size(17.dp)
-        )
-    }
-}
-
-private fun formatTime(ts: Long): String {
-    return SimpleDateFormat("MMM dd, hh:mm a", Locale.US).format(Date(ts))
 }

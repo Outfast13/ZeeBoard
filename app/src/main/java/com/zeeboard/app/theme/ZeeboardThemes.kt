@@ -20,6 +20,11 @@ enum class ThemePreset(val displayName: String) {
     GBOARD_LIGHT("Gboard Light"),
     AMOLED_BLACK("AMOLED Pitch Black"),
     SLATE_MINIMAL("Slate Minimalist"),
+    MATERIAL_YOU("Material You"),
+    OCEAN_BLUE("Ocean Blue"),
+    ROSE_QUARTZ("Rose Quartz"),
+    MOCHA("Mocha"),
+    FOREST("Forest"),
     CUSTOM("Custom Theme Studio")
 }
 
@@ -32,31 +37,56 @@ data class KeyboardThemeConfig(
     val accentColor: Color = Color(0xFF8AB4F8),
     val keyCornerRadiusDp: Float = 8f,
     val showKeyBorders: Boolean = false,
-    val showNumberRow: Boolean = true
+    val showNumberRow: Boolean = true,
+    // layout profile (the Gboard presets override these to mirror Google's keyboard)
+    val keyHeightDp: Float = 46f,
+    val keyGapDp: Float = 4f,
+    val rowGapDp: Float = 6f,
+    val letterTextSp: Float = 19f,
+    val specialTextSp: Float = 14f,
+    val letterRegularWeight: Boolean = false,
+    val enterPill: Boolean = false,
+    val spaceLabel: String = "Zeeboard"
 )
 
 fun presetToConfig(preset: ThemePreset, custom: KeyboardThemeConfig): KeyboardThemeConfig {
     return when (preset) {
         ThemePreset.GBOARD_DARK -> KeyboardThemeConfig(
             preset = preset,
-            backgroundColor = Color(0xFF1B1C1E),
-            keyFillColor = Color(0xFF2E3034),
-            specialKeyFillColor = Color(0xFF232528),
+            backgroundColor = Color(0xFF202124),
+            keyFillColor = Color(0xFF3C4043),
+            specialKeyFillColor = Color(0xFF2D2F31),
             keyTextColor = Color(0xFFE8EAED),
             accentColor = Color(0xFF8AB4F8),
             keyCornerRadiusDp = 8f,
             showKeyBorders = false,
+                        keyHeightDp = 48f,
+            keyGapDp = 4f,
+            rowGapDp = 7f,
+            letterTextSp = 22f,
+            specialTextSp = 15f,
+            letterRegularWeight = true,
+            enterPill = true,
+            spaceLabel = "English (US)",
             showNumberRow = custom.showNumberRow
         )
         ThemePreset.GBOARD_LIGHT -> KeyboardThemeConfig(
             preset = preset,
-            backgroundColor = Color(0xFFECEFF4),
+            backgroundColor = Color(0xFFE8EAED),
             keyFillColor = Color(0xFFFFFFFF),
-            specialKeyFillColor = Color(0xFFD8DEE9),
-            keyTextColor = Color(0xFF1F1F1F),
+            specialKeyFillColor = Color(0xFFDADCE0),
+            keyTextColor = Color(0xFF202124),
             accentColor = Color(0xFF1A73E8),
             keyCornerRadiusDp = 8f,
             showKeyBorders = false,
+            keyHeightDp = 48f,
+            keyGapDp = 4f,
+            rowGapDp = 7f,
+            letterTextSp = 22f,
+            specialTextSp = 15f,
+            letterRegularWeight = true,
+            enterPill = true,
+            spaceLabel = "English (US)",
             showNumberRow = custom.showNumberRow
         )
         ThemePreset.AMOLED_BLACK -> KeyboardThemeConfig(
@@ -77,6 +107,62 @@ fun presetToConfig(preset: ThemePreset, custom: KeyboardThemeConfig): KeyboardTh
             specialKeyFillColor = Color(0xFF181D27),
             keyTextColor = Color(0xFFDDE3EE),
             accentColor = Color(0xFF7AA2F7),
+            keyCornerRadiusDp = 12f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        // Colors are replaced at runtime from the wallpaper palette by rememberResolvedTheme().
+        ThemePreset.MATERIAL_YOU -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFF1D2024),
+            keyFillColor = Color(0xFF33353A),
+            specialKeyFillColor = Color(0xFF282A2F),
+            keyTextColor = Color(0xFFE2E2E9),
+            accentColor = Color(0xFFAAC7FF),
+            keyCornerRadiusDp = 12f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.OCEAN_BLUE -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFF0B1E2D),
+            keyFillColor = Color(0xFF14324A),
+            specialKeyFillColor = Color(0xFF0F2639),
+            keyTextColor = Color(0xFFE3F2FD),
+            accentColor = Color(0xFF4FC3F7),
+            keyCornerRadiusDp = 10f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.ROSE_QUARTZ -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFFFCE4EC),
+            keyFillColor = Color(0xFFFFFFFF),
+            specialKeyFillColor = Color(0xFFF8BBD0),
+            keyTextColor = Color(0xFF3E2A30),
+            accentColor = Color(0xFFD81B60),
+            keyCornerRadiusDp = 14f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.MOCHA -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFF1E1A17),
+            keyFillColor = Color(0xFF2F2823),
+            specialKeyFillColor = Color(0xFF251F1B),
+            keyTextColor = Color(0xFFEDE0D4),
+            accentColor = Color(0xFFD7A86E),
+            keyCornerRadiusDp = 10f,
+            showKeyBorders = false,
+            showNumberRow = custom.showNumberRow
+        )
+        ThemePreset.FOREST -> KeyboardThemeConfig(
+            preset = preset,
+            backgroundColor = Color(0xFF0F1A14),
+            keyFillColor = Color(0xFF1B2B22),
+            specialKeyFillColor = Color(0xFF15221A),
+            keyTextColor = Color(0xFFDDEEE3),
+            accentColor = Color(0xFF81C995),
             keyCornerRadiusDp = 12f,
             showKeyBorders = false,
             showNumberRow = custom.showNumberRow
