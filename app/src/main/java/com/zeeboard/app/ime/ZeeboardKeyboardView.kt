@@ -7,12 +7,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -92,7 +93,7 @@ private const val QUICK_RESTORE_TIMEOUT_MS = 20_000L
 
 @Composable
 fun ZeeboardKeyboardView(
-    themeIn: KeyboardThemeConfig,
+    theme: KeyboardThemeConfig,
     settings: KeyboardSettings,
     keyboardKind: KeyboardKind,
     typingHistory: List<TypingHistoryEntity>,
@@ -112,7 +113,7 @@ fun ZeeboardKeyboardView(
     voiceMessage: String?,
     actions: KeyboardActions
 ) {
-    val theme = rememberResolvedTheme(themeIn)
+    val resolvedTheme = rememberResolvedTheme(theme)
     var activePanel by rememberSaveable { mutableStateOf(KeyboardPanel.KEYS) }
     var keyLayer by rememberSaveable { mutableStateOf(KeyLayer.ALPHA) }
     var isShifted by rememberSaveable { mutableStateOf(false) }
@@ -128,15 +129,15 @@ fun ZeeboardKeyboardView(
         if (shouldCapitalize && !isCapsLock && keyLayer == KeyLayer.ALPHA) isShifted = true
     }
 
-    val keyHeight = theme.keyHeightDp.dp * settings.heightScale
-    val numberRowHeight = (theme.keyHeightDp * 0.82f).dp * settings.heightScale
-    val gridHeight: Dp = (if (theme.showNumberRow) numberRowHeight + theme.rowGapDp.dp else 0.dp) +
-        keyHeight * 4 + theme.rowGapDp.dp * 3
+    val keyHeight = resolvedTheme.keyHeightDp.dp * settings.heightScale
+    val numberRowHeight = (resolvedTheme.keyHeightDp * 0.82f).dp * settings.heightScale
+    val gridHeight: Dp = (if (resolvedTheme.showNumberRow) numberRowHeight + resolvedTheme.rowGapDp.dp else 0.dp) +
+        keyHeight * 4 + resolvedTheme.rowGapDp.dp * 3
 
     val scope = rememberCoroutineScope()
     val geometry = remember { KeyGeometry() }
     val preview = remember { KeyPreviewState() }
-    val trail = remember { mutableStateListOf<androidx.compose.ui.geometry.Offset>() }
+    val trail = remember { mutableStateListOf<Offset>() }
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val env = remember(settings, actions, keyHeight, touchSlop, glideDecoder) {
         KeyEnv(settings, actions, scope, geometry, preview, trail, glideDecoder, keyHeight, touchSlop)
@@ -153,7 +154,7 @@ fun ZeeboardKeyboardView(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(theme.backgroundColor)
+            .background(resolvedTheme.backgroundColor)
     ) {
         Column(
             modifier = Modifier
@@ -164,19 +165,19 @@ fun ZeeboardKeyboardView(
         ) {
             when {
                 activePanel == KeyboardPanel.TEXT_EDIT -> TextEditingPanel(
-                    theme = theme,
+                    theme = resolvedTheme,
                     env = env,
                     height = gridHeight + 44.dp,
                     onClose = { activePanel = KeyboardPanel.KEYS }
                 )
                 activePanel == KeyboardPanel.KEYS && settings.showSuggestions && suggestions.isNotEmpty() -> SuggestionStrip(
-                    theme = theme,
-                    currentWord = currentWord,
+                    theme = resolvedTheme,
+                    typed = currentWord,
                     suggestions = suggestions,
                     actions = actions
                 )
                 else -> KeyboardToolbar(
-                    theme = theme,
+                    theme = resolvedTheme,
                     settings = settings,
                     activePanel = activePanel,
                     quickRestoreDeleted = quickRestoreDeleted,
@@ -195,10 +196,10 @@ fun ZeeboardKeyboardView(
                 KeyboardPanel.TEXT_EDIT -> Unit
                 KeyboardPanel.KEYS -> {
                     if (keyboardKind == KeyboardKind.NUMBER || keyboardKind == KeyboardKind.PHONE) {
-                        NumericPad(theme, env, keyboardKind, imeAction, gridHeight)
+                        NumericPad(resolvedTheme, env, keyboardKind, imeAction, gridHeight)
                     } else {
                         QwertyKeyGrid(
-                            theme = theme,
+                            theme = resolvedTheme,
                             env = env,
                             kind = keyboardKind,
                             layer = keyLayer,
@@ -234,66 +235,83 @@ fun ZeeboardKeyboardView(
                     }
                 }
                 KeyboardPanel.EMOJI -> EmojiPanel(
-                    theme = theme,
+                    theme = resolvedTheme,
                     env = env,
                     height = gridHeight,
                     recent = recentEmoji,
                     gifs = gifs,
                     onClose = { activePanel = KeyboardPanel.KEYS }
                 )
-                KeyboardPanel.HISTORY -> HistoryDrawer(theme, gridHeight, typingHistory, actions)
-                KeyboardPanel.DELETED -> DeletedDrawer(theme, gridHeight, deletedVault, actions)
-                KeyboardPanel.CLIPBOARD -> ClipboardDrawer(theme, gridHeight, clipboardItems, actions)
+                KeyboardPanel.HISTORY -> HistoryDrawer(resolvedTheme, gridHeight, typingHistory, actions)
+                KeyboardPanel.DELETED -> DeletedDrawer(resolvedTheme, gridHeight, deletedVault, actions)
+                KeyboardPanel.CLIPBOARD -> ClipboardDrawer(resolvedTheme, gridHeight, clipboardItems, actions)
             }
         }
 
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .onGloballyPositioned { geometry.overlayOrigin = it.positionInWindow() }
-                .onSizeChanged { geometry.overlaySize = it }
-        ) {
-            if (trail.size > 1) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val path = Path()
-                    trail.forEachIndexed { i, p ->
-                        val x = p.x - geometry.overlayOrigin.x
-                        val y = p.y - geometry.overlayOrigin.y
-                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = path,
-                        color = theme.accentColor.copy(alpha = 0.75f),
-                        style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
+        OverlayLayer(
+            theme = resolvedTheme,
+            settings = settings,
+            geometry = geometry,
+            preview = preview,
+            trail = trail
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.OverlayLayer(
+    theme: KeyboardThemeConfig,
+    settings: KeyboardSettings,
+    geometry: KeyGeometry,
+    preview: KeyPreviewState,
+    trail: List<Offset>
+) {
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .onGloballyPositioned { geometry.overlayOrigin = it.positionInWindow() }
+            .onSizeChanged { geometry.overlaySize = it }
+    ) {
+        if (trail.size > 1) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val path = Path()
+                trail.forEachIndexed { i, p ->
+                    val x = p.x - geometry.overlayOrigin.x
+                    val y = p.y - geometry.overlayOrigin.y
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
+                drawPath(
+                    path = path,
+                    color = theme.accentColor.copy(alpha = 0.75f),
+                    style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
             }
-            val label = preview.label
-            if (label != null && settings.keyPreview) {
-                val rect = preview.rect
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            val w = 58.dp.roundToPx()
-                            val h = 66.dp.roundToPx()
-                            val maxX = max(0, geometry.overlaySize.width - w)
-                            val x = (rect.center.x - geometry.overlayOrigin.x - w / 2f).roundToInt().coerceIn(0, maxX)
-                            val y = (rect.top - geometry.overlayOrigin.y - h - 4.dp.roundToPx()).roundToInt().coerceAtLeast(0)
-                            IntOffset(x, y)
-                        }
-                        .size(58.dp, 66.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(lerp(theme.keyFillColor, theme.accentColor, 0.22f))
-                        .border(1.dp, theme.accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = theme.keyTextColor,
-                        fontSize = (32 * settings.labelScale).sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+        }
+        val label = preview.label
+        if (label != null && settings.keyPreview) {
+            val rect = preview.rect
+            Box(
+                modifier = Modifier
+                    .offset {
+                        val w = 58.dp.roundToPx()
+                        val h = 66.dp.roundToPx()
+                        val maxX = max(0, geometry.overlaySize.width - w)
+                        val x = (rect.center.x - geometry.overlayOrigin.x - w / 2f).roundToInt().coerceIn(0, maxX)
+                        val y = (rect.top - geometry.overlayOrigin.y - h - 4.dp.roundToPx()).roundToInt().coerceAtLeast(0)
+                        IntOffset(x, y)
+                    }
+                    .size(58.dp, 66.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(lerp(theme.keyFillColor, theme.accentColor, 0.22f))
+                    .border(1.dp, theme.accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = theme.keyTextColor,
+                    fontSize = (32 * settings.labelScale).sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
     }
