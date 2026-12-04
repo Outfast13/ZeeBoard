@@ -10,18 +10,17 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,21 +33,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -68,12 +65,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,9 +79,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -94,13 +91,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.zeeboard.app.ui.CompanionViewModel
+import com.zeeboard.app.theme.KeyboardThemeConfig
 import com.zeeboard.app.ui.ClipboardScreen
+import com.zeeboard.app.ui.CompanionViewModel
 import com.zeeboard.app.ui.DateRangeDialog
 import com.zeeboard.app.ui.DeletedScreen
 import com.zeeboard.app.ui.FilterSheet
 import com.zeeboard.app.ui.HistoryScreen
-import com.zeeboard.app.ui.SettingsScreen
 import com.zeeboard.app.ui.ThemesScreen
 import com.zeeboard.app.ui.TimeCutoffDialog
 import com.zeeboard.app.ui.TimeFilter
@@ -110,49 +107,36 @@ import com.zeeboard.app.ui.copyToClipboard
 import com.zeeboard.app.ui.formatDateOnly
 import com.zeeboard.app.ui.formatMinutesOfDay
 import com.zeeboard.app.ui.theme.ZeeboardMaterialTheme
-import com.zeeboard.app.theme.KeyboardThemeConfig
-import com.zeeboard.app.settings.AppThemeMode
-import com.zeeboard.app.settings.KeyboardSettings
 import kotlinx.coroutines.launch
+
+private const val TAB_HISTORY = 0
+private const val TAB_DELETED = 1
+private const val TAB_CLIPBOARD = 2
+private const val TAB_THEMES = 3
+
+private enum class ImeStatus { NOT_ENABLED, NOT_ACTIVE, ACTIVE }
 
 class MainActivity : ComponentActivity() {
     private val viewModel: CompanionViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val app = application as ZeeboardApp
         setContent {
-            val appSettings by app.settingsStore.flow.collectAsStateWithLifecycle(initialValue = KeyboardSettings())
-            val dark = when (appSettings.appThemeMode) {
-                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-                AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK, AppThemeMode.AMOLED -> true
-            }
-            SideEffect {
-                enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
-                    navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
-                )
-            }
-            ZeeboardMaterialTheme(
-                darkTheme = dark,
-                dynamicColor = appSettings.dynamicColor,
-                amoled = appSettings.appThemeMode == AppThemeMode.AMOLED
-            ) {
-                ZeeboardCompanionScreen(app = app, vm = viewModel, appSettings = appSettings)
+            ZeeboardMaterialTheme {
+                ZeeboardCompanionScreen(app = app, vm = viewModel)
             }
         }
     }
 }
-
-private enum class ImeStatus { NOT_ENABLED, NOT_ACTIVE, ACTIVE }
 
 private fun readImeStatus(context: Context): ImeStatus {
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     val enabled = imm.enabledInputMethodList.any { it.packageName == context.packageName }
     if (!enabled) return ImeStatus.NOT_ENABLED
     val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-    return if (current?.startsWith(context.packageName + "/") == true) ImeStatus.ACTIVE else ImeStatus.NOT_ACTIVE
+    return if (current?.startsWith("${context.packageName}/") == true) ImeStatus.ACTIVE else ImeStatus.NOT_ACTIVE
 }
 
 private fun openEnableScreen(context: Context) {
@@ -163,20 +147,14 @@ private fun openSwitcher(context: Context) {
     (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
 }
 
-private const val TAB_HISTORY = 0
-private const val TAB_DELETED = 1
-private const val TAB_CLIPBOARD = 2
-private const val TAB_THEMES = 3
-private const val TAB_SETTINGS = 4
-
 @Composable
-private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, appSettings: KeyboardSettings) {
+private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val host = remember(scope, snackbar) { UndoHost(scope, snackbar) }
 
-    var selectedTab by rememberSaveable { mutableStateOf(TAB_HISTORY) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(TAB_HISTORY) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
@@ -199,28 +177,22 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
     val currentTheme by app.themePreferences.themeFlow.collectAsStateWithLifecycle(initialValue = KeyboardThemeConfig())
 
     val inSelection = selection.isNotEmpty()
-    val searchable = selectedTab == TAB_HISTORY || selectedTab == TAB_DELETED || selectedTab == TAB_CLIPBOARD
+    val searchable = selectedTab != TAB_THEMES
     val filterable = selectedTab == TAB_HISTORY || selectedTab == TAB_DELETED
     val hasActiveFilter = dateRange.isActive || timeFilter.isActive || query.isNotBlank()
 
     fun switchTab(tab: Int) {
         if (tab == selectedTab) return
         vm.clearSelection()
-        searchActive = false
-        vm.setSearch("")
         selectedTab = tab
     }
 
-    // Back never drops you out of the app from a sub-page: it unwinds selection, then search,
-    // then returns to the home tab (History). Only Back on the home tab itself leaves the app.
-    BackHandler(enabled = inSelection || searchActive || selectedTab != TAB_HISTORY) {
-        when {
-            inSelection -> vm.clearSelection()
-            searchActive -> {
-                searchActive = false
-                vm.setSearch("")
-            }
-            else -> switchTab(TAB_HISTORY)
+    BackHandler(enabled = inSelection || searchActive) {
+        if (inSelection) {
+            vm.clearSelection()
+        } else {
+            searchActive = false
+            vm.setSearch("")
         }
     }
 
@@ -241,10 +213,10 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
     }
 
     fun deleteSelected() {
-        val chosen = selection
+        val chosen = selection.toList()
         scope.launch {
             val undo = when (selectedTab) {
-                TAB_HISTORY -> vm.deleteSessions(chosen.toList())
+                TAB_HISTORY -> vm.deleteSessions(chosen)
                 TAB_DELETED -> vm.deleteVaultItems(chosen.mapNotNull { it.toLongOrNull() })
                 else -> vm.deleteClips(chosen.mapNotNull { it.toLongOrNull() })
             }
@@ -253,7 +225,6 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
         }
     }
 
-    // ── dialogs ──
     if (showDatePicker) {
         DateRangeDialog(
             initial = dateRange,
@@ -289,14 +260,16 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
             title = { Text("Clear $what?") },
             text = { Text("Everything in the $what will be removed. You can undo right after.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmClearAll = false
-                    showFilterSheet = false
-                    scope.launch {
-                        val undo = if (selectedTab == TAB_HISTORY) vm.clearHistory() else vm.clearDeletedVault()
-                        host.announce("Cleared $what", undo)
+                TextButton(
+                    onClick = {
+                        confirmClearAll = false
+                        showFilterSheet = false
+                        scope.launch {
+                            val undo = if (selectedTab == TAB_HISTORY) vm.clearHistory() else vm.clearDeletedVault()
+                            host.announce("Cleared $what", undo)
+                        }
                     }
-                }) { Text("Clear") }
+                ) { Text("Clear") }
             },
             dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") } }
         )
@@ -352,34 +325,36 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
         bottomBar = {
             NavigationBar {
                 NavItem(
-                    selected = selectedTab == TAB_HISTORY, label = "History", count = historyCount,
+                    selected = selectedTab == TAB_HISTORY,
+                    label = "History",
+                    count = historyCount,
                     selectedIcon = { Icon(Icons.Filled.History, contentDescription = null) },
                     icon = { Icon(Icons.Outlined.History, contentDescription = null) },
                     onClick = { switchTab(TAB_HISTORY) }
                 )
                 NavItem(
-                    selected = selectedTab == TAB_DELETED, label = "Deleted", count = deletedCount,
+                    selected = selectedTab == TAB_DELETED,
+                    label = "Deleted",
+                    count = deletedCount,
                     selectedIcon = { Icon(Icons.Filled.DeleteSweep, contentDescription = null) },
                     icon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
                     onClick = { switchTab(TAB_DELETED) }
                 )
                 NavItem(
-                    selected = selectedTab == TAB_CLIPBOARD, label = "Clipboard", count = clipboardCount,
+                    selected = selectedTab == TAB_CLIPBOARD,
+                    label = "Clipboard",
+                    count = clipboardCount,
                     selectedIcon = { Icon(Icons.Filled.ContentPaste, contentDescription = null) },
                     icon = { Icon(Icons.Outlined.ContentPaste, contentDescription = null) },
                     onClick = { switchTab(TAB_CLIPBOARD) }
                 )
                 NavItem(
-                    selected = selectedTab == TAB_THEMES, label = "Themes", count = 0,
+                    selected = selectedTab == TAB_THEMES,
+                    label = "Themes",
+                    count = 0,
                     selectedIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
                     icon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
                     onClick = { switchTab(TAB_THEMES) }
-                )
-                NavItem(
-                    selected = selectedTab == TAB_SETTINGS, label = "Settings", count = 0,
-                    selectedIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                    icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                    onClick = { switchTab(TAB_SETTINGS) }
                 )
             }
         },
@@ -406,8 +381,10 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
                             InputChip(
                                 selected = true,
                                 onClick = { vm.clearDateRange() },
-                                label = { Text("${formatDateOnly(dateRange.fromTs!!)} – ${formatDateOnly(to!!)}") },
-                                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp)) }
+                                label = { Text("${formatDateOnly(dateRange.fromTs!!)} - ${formatDateOnly(to!!)}") },
+                                trailingIcon = {
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                }
                             )
                         }
                     }
@@ -422,7 +399,9 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
                                 selected = true,
                                 onClick = { vm.setTimeFilter(TimeFilter()) },
                                 label = { Text(label) },
-                                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp)) }
+                                trailingIcon = {
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                }
                             )
                         }
                     }
@@ -432,23 +411,26 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
             Crossfade(targetState = selectedTab, label = "tabs", modifier = Modifier.weight(1f)) { tab ->
                 when (tab) {
                     TAB_HISTORY -> HistoryScreen(
-                        vm = vm, host = host, sessions = sessions, selection = selection,
+                        vm = vm,
+                        host = host,
+                        sessions = sessions,
+                        selection = selection,
                         hasActiveFilter = hasActiveFilter
                     )
                     TAB_DELETED -> DeletedScreen(
-                        vm = vm, host = host, items = deleted, selection = selection,
+                        vm = vm,
+                        host = host,
+                        items = deleted,
+                        selection = selection,
                         hasActiveFilter = hasActiveFilter
                     )
                     TAB_CLIPBOARD -> ClipboardScreen(
-                        vm = vm, host = host, clips = clips, selection = selection,
-                        tierFilter = clipFilter, hasSearch = query.isNotBlank()
-                    )
-                    TAB_SETTINGS -> SettingsScreen(
-                        app = app,
-                        settings = appSettings,
-                        showNumberRow = currentTheme.showNumberRow,
-                        onShowNumberRow = { show -> scope.launch { app.themePreferences.setShowNumberRow(show) } },
-                        host = host
+                        vm = vm,
+                        host = host,
+                        clips = clips,
+                        selection = selection,
+                        tierFilter = clipFilter,
+                        hasSearch = query.isNotBlank()
                     )
                     else -> ThemesScreen(
                         currentTheme = currentTheme,
@@ -464,8 +446,6 @@ private fun ZeeboardCompanionScreen(app: ZeeboardApp, vm: CompanionViewModel, ap
         }
     }
 }
-
-// ───────────────────────────── Top bars ─────────────────────────────
 
 @Composable
 private fun DefaultTopBar(
@@ -536,7 +516,7 @@ private fun SearchTopBar(query: String, onQueryChange: (String) -> Unit, onClose
             TextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Search words, apps, snippets…") },
+                placeholder = { Text("Search words, apps, snippets...") },
                 singleLine = true,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -580,7 +560,7 @@ private fun SelectionTopBar(
 }
 
 @Composable
-private fun NavItem(
+private fun RowScope.NavItem(
     selected: Boolean,
     label: String,
     count: Int,
