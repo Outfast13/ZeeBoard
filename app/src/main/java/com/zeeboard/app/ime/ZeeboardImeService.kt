@@ -258,7 +258,7 @@ class ZeeboardImeService : InputMethodService(),
                 val recentEmoji by app.settingsStore.recentEmoji.collectAsState(initial = emptyList())
 
                 ZeeboardKeyboardView(
-                    themeConfig = themeConfig,
+                    theme = themeConfig,
                     settings = settings,
                     keyboardKind = keyboardKind,
                     typingHistory = typingHistory,

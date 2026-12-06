@@ -101,7 +101,7 @@ private class LabelHolder { var text: String = "" }
 
 @Composable
 fun ZeeboardKeyboardView(
-    themeConfig: KeyboardThemeConfig,
+    theme themeIn: KeyboardThemeConfig,
     settings: KeyboardSettings,
     keyboardKind: KeyboardKind,
     typingHistory: List<TypingHistoryEntity>,
@@ -119,7 +119,7 @@ fun ZeeboardKeyboardView(
     voiceMessage: String?,
     actions: KeyboardActions
 ) {
-    val theme = rememberResolvedTheme(themeConfig)
+    val theme = rememberResolvedTheme(themeIn)
     var activePanel by remember { mutableStateOf(KeyboardPanel.KEYS) }
     var keyLayer by remember { mutableStateOf(KeyLayer.ALPHA) }
     var isShifted by remember { mutableStateOf(false) }
