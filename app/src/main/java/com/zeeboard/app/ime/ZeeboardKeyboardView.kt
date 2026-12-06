@@ -17,12 +17,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -59,10 +59,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -101,7 +102,7 @@ private class LabelHolder { var text: String = "" }
 
 @Composable
 fun ZeeboardKeyboardView(
-    theme themeIn: KeyboardThemeConfig,
+    theme: KeyboardThemeConfig,
     settings: KeyboardSettings,
     keyboardKind: KeyboardKind,
     typingHistory: List<TypingHistoryEntity>,
@@ -119,7 +120,7 @@ fun ZeeboardKeyboardView(
     voiceMessage: String?,
     actions: KeyboardActions
 ) {
-    val theme = rememberResolvedTheme(themeIn)
+    val resolvedTheme = rememberResolvedTheme(theme)
     var activePanel by remember { mutableStateOf(KeyboardPanel.KEYS) }
     var keyLayer by remember { mutableStateOf(KeyLayer.ALPHA) }
     var isShifted by remember { mutableStateOf(false) }
@@ -130,11 +131,10 @@ fun ZeeboardKeyboardView(
         if (shouldCapitalize && !isCapsLock && keyLayer == KeyLayer.ALPHA) isShifted = true
     }
 
-    // Key metrics: 50dp keys, 6dp key gap, 8dp row gap by default (all adjustable in Settings).
     val rowGap = settings.rowGapDp.dp
     val keyHeight = 50.dp * settings.heightScale
     val numberRowHeight = keyHeight * 0.82f
-    val gridHeight: Dp = (if (theme.showNumberRow) numberRowHeight + rowGap else 0.dp) + keyHeight * 4 + rowGap * 3
+    val gridHeight: Dp = (if (resolvedTheme.showNumberRow) numberRowHeight + rowGap else 0.dp) + keyHeight * 4 + rowGap * 3
 
     val scope = rememberCoroutineScope()
     val geometry = remember { KeyGeometry() }
@@ -163,7 +163,7 @@ fun ZeeboardKeyboardView(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(theme.backgroundColor) // surfaceContainerLow canvas
+            .background(resolvedTheme.backgroundColor)
     ) {
         Column(
             modifier = Modifier
@@ -182,9 +182,9 @@ fun ZeeboardKeyboardView(
             ) { mode ->
                 when (mode) {
                     TopMode.NONE -> Spacer(Modifier.height(0.dp))
-                    TopMode.STRIP -> SuggestionStrip(theme, suggestions, actions) { showTools = true }
+                    TopMode.STRIP -> SuggestionStrip(resolvedTheme, suggestions, actions) { showTools = true }
                     TopMode.TOOLS -> KeyboardToolbar(
-                        theme = theme,
+                        theme = resolvedTheme,
                         settings = settings,
                         activePanel = activePanel,
                         isIncognito = isIncognito,
@@ -209,17 +209,17 @@ fun ZeeboardKeyboardView(
             ) { panel ->
                 when (panel) {
                     KeyboardPanel.TEXT_EDIT -> TextEditingPanel(
-                        theme = theme,
+                        theme = resolvedTheme,
                         env = env,
                         height = gridHeight + TOOLBAR_HEIGHT,
                         onClose = { activePanel = KeyboardPanel.KEYS }
                     )
                     KeyboardPanel.KEYS -> {
                         if (keyboardKind == KeyboardKind.NUMBER || keyboardKind == KeyboardKind.PHONE) {
-                            NumericPad(theme, env, keyboardKind, imeAction, gridHeight)
+                            NumericPad(resolvedTheme, env, keyboardKind, imeAction, gridHeight)
                         } else {
                             QwertyKeyGrid(
-                                theme = theme,
+                                theme = resolvedTheme,
                                 env = env,
                                 kind = keyboardKind,
                                 layer = keyLayer,
@@ -255,41 +255,38 @@ fun ZeeboardKeyboardView(
                         }
                     }
                     KeyboardPanel.EMOJI -> EmojiPanel(
-                        theme = theme,
+                        theme = resolvedTheme,
                         env = env,
                         height = gridHeight,
                         recent = recentEmoji,
                         gifs = gifs,
                         onClose = { activePanel = KeyboardPanel.KEYS }
                     )
-                    KeyboardPanel.HISTORY -> HistoryDrawer(theme, gridHeight, typingHistory, actions, settings.clipPreviewChars)
-                    KeyboardPanel.DELETED -> DeletedDrawer(theme, gridHeight, deletedVault, actions, settings.clipPreviewChars)
-                    KeyboardPanel.CLIPBOARD -> ClipboardDrawer(theme, gridHeight, clipboardItems, actions)
+                    KeyboardPanel.HISTORY -> HistoryDrawer(resolvedTheme, gridHeight, typingHistory, actions, settings.clipPreviewChars)
+                    KeyboardPanel.DELETED -> DeletedDrawer(resolvedTheme, gridHeight, deletedVault, actions, settings.clipPreviewChars)
+                    KeyboardPanel.CLIPBOARD -> ClipboardDrawer(resolvedTheme, gridHeight, clipboardItems, actions)
                 }
             }
         }
 
-        KeyboardOverlay(theme = theme, settings = settings, geometry = geometry, preview = preview, trail = trail)
+        KeyboardOverlay(theme = resolvedTheme, settings = settings, geometry = geometry, preview = preview, trail = trail)
     }
 }
 
-// ───────────────────────────── Overlay: glide ribbon + key preview ─────────────────────────────
-
 @Composable
-private fun KeyboardOverlay(
+private fun BoxScope.KeyboardOverlay(
     theme: KeyboardThemeConfig,
     settings: KeyboardSettings,
     geometry: KeyGeometry,
     preview: KeyPreviewState,
-    trail: androidx.compose.runtime.snapshots.SnapshotStateList<TrailPoint>
+    trail: SnapshotStateList<TrailPoint>
 ) {
     var now by remember { mutableLongStateOf(0L) }
     val fadeMs = settings.trailFadeMs.coerceIn(60, 600).toLong()
 
-    // Frame loop that only runs while the ribbon has points: each point fades over ~fadeMs, even after lift.
     LaunchedEffect(trail.isNotEmpty()) {
         while (trail.isNotEmpty()) {
-            androidx.compose.runtime.withFrameMillis { }
+            withFrameMillis { }
             now = SystemClock.uptimeMillis()
             trail.removeAll { now - it.time > fadeMs }
         }
@@ -307,7 +304,7 @@ private fun KeyboardOverlay(
     ) {
         if (trail.size > 1) {
             Canvas(modifier = Modifier.matchParentSize()) {
-                val t = now // read so the ribbon redraws every frame
+                val t = now
                 val pts = trail.toList()
                 for (i in 1 until pts.size) {
                     val a = pts[i - 1]
@@ -316,7 +313,7 @@ private fun KeyboardOverlay(
                     val life = (1f - age.toFloat() / fadeMs).coerceIn(0f, 1f)
                     if (life <= 0f) continue
                     val dt = max(1L, b.time - a.time).toFloat()
-                    val speed = (b.pos - a.pos).getDistance() / dt // px per ms
+                    val speed = (b.pos - a.pos).getDistance() / dt
                     val velocityFactor = 1.15f - min(speed / 3f, 1f) * 0.55f
                     val taper = 0.25f + 0.75f * (i.toFloat() / pts.size)
                     val width = 16f * taper * velocityFactor
@@ -363,8 +360,6 @@ private fun KeyboardOverlay(
         }
     }
 }
-
-// ───────────────────────────── Toolbar ─────────────────────────────
 
 private fun toolbarIds(settings: KeyboardSettings): List<String> {
     val saved = settings.toolbarOrder.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -477,13 +472,10 @@ private fun ToolbarButton(
     }
 }
 
-// ───────────────────────────── Key layers ─────────────────────────────
-
 private data class LayerRows(val row1: List<String>, val row2: List<String>, val row3: List<String>)
 
 internal val DIGITS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 
-/** Every ASCII punctuation mark stays reachable with or without the dedicated number row. */
 private fun layerRows(layer: KeyLayer, hasNumberRow: Boolean): LayerRows = when (layer) {
     KeyLayer.ALPHA -> LayerRows(
         listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
@@ -492,14 +484,14 @@ private fun layerRows(layer: KeyLayer, hasNumberRow: Boolean): LayerRows = when 
     )
     KeyLayer.SYMBOLS -> if (hasNumberRow) {
         LayerRows(
-            listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
+            listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"),
             listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`"),
             listOf("%", "^", "=", "{", "}", "[", "]")
         )
     } else {
         LayerRows(
             DIGITS,
-            listOf("@", "#", "\$", "_", "&", "-", "+", "(", ")", "/"),
+            listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"),
             listOf("*", "\"", "'", ":", ";", "!", "?")
         )
     }
@@ -518,7 +510,6 @@ private fun layerRows(layer: KeyLayer, hasNumberRow: Boolean): LayerRows = when 
     }
 }
 
-/** One long-press alternate per letter, shown as a small hint in the key's top-right corner. */
 private fun alternateFor(letter: String, hasNumberRow: Boolean): String? {
     val numbers = mapOf("q" to "1", "w" to "2", "e" to "3", "r" to "4", "t" to "5", "y" to "6", "u" to "7", "i" to "8", "o" to "9", "p" to "0")
     val symbols = mapOf(
@@ -548,7 +539,6 @@ internal fun BackspaceKey(theme: KeyboardThemeConfig, env: KeyEnv, modifier: Mod
     }
 }
 
-/** Primary action key: full stadium pill in the accent color with an onPrimary icon. */
 @Composable
 internal fun EnterKey(theme: KeyboardThemeConfig, env: KeyEnv, imeAction: Int, modifier: Modifier, height: Dp = env.keyHeight) {
     val icon = when (imeAction) {
@@ -630,7 +620,6 @@ private fun QwertyKeyGrid(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
             rows.row1.forEach { CharKey(it, Modifier.weight(1f)) }
         }
-        // Row 2 (9 keys) is centered with 15dp padding each side so its keys match row 1's width.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -649,7 +638,6 @@ private fun QwertyKeyGrid(
                 isCapsLock -> Icons.Filled.KeyboardCapslock
                 else -> Icons.Filled.KeyboardArrowUp
             }
-            // The secondary symbol layer key is literally labelled =\< (a backslash inside the string).
             val shiftLabel = when (layer) {
                 KeyLayer.ALPHA -> ""
                 KeyLayer.SYMBOLS -> "=\\<"
@@ -718,7 +706,6 @@ private fun QwertyKeyGrid(
     }
 }
 
-/** Dedicated number / phone keypad shown for numeric fields. */
 @Composable
 private fun NumericPad(
     theme: KeyboardThemeConfig,
@@ -761,3 +748,4 @@ private fun NumericPad(
         }
     }
 }
+ 
