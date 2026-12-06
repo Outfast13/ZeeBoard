@@ -104,8 +104,34 @@ class ZeeboardRepository(
     fun searchClipboard(query: String = "", tier: ClipboardTier? = null): Flow<List<ClipboardItemEntity>> =
         clipboardDao.searchAllClipboard(query, tier)
 
-    suspend fun addClipboardClip(text: String) {
-        val trimmed = text.trim()
+    fun observeKeyboardClipboardPreview(previewChars: Int): Flow<List<ClipboardItemEntity>> =
+        clipboardDao.observeKeyboardClipboardPreview(previewChars)
+
+    suspend fun getClipText(id: Long): String? = clipboardDao.getText(id)
+
+    suspend fun getAllClips(): List<ClipboardItemEntity> = clipboardDao.getAll()
+
+    /** Applies the retention rules chosen in Settings. Always call from Dispatchers.IO. */
+    suspend fun runRetention(historyDays: Int, vaultMax: Int, clipMax: Int, clipHours: Int) {
+        val now = System.currentTimeMillis()
+        if (historyDays > 0) {
+            val cutoff = now - historyDays * 86_400_000L
+            typingDao.deleteOlderThan(cutoff)
+            deletedDao.deleteOlderThan(cutoff)
+        }
+        if (vaultMax > 0) deletedDao.trimTo(vaultMax)
+        clipboardDao.pruneExpiredRecent(now - clipHours * 3_600_000L)
+        if (clipMax > 0) clipboardDao.pruneRecentOverLimit(clipMax)
+    }
+
+    suspend fun wipeAll() {
+        typingDao.clearAll()
+        deletedDao.clearAll()
+        clipboardDao.clearAll()
+    }
+
+    suspend fun addClipboardClip(text: String, maxChars: Int = 100_000) {
+        val trimmed = text.trim().take(maxChars)
         if (trimmed.isEmpty()) return
         val latest = clipboardDao.getLatestItem()
         if (latest?.text == trimmed) return

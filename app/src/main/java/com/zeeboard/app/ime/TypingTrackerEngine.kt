@@ -12,7 +12,8 @@ class TypingTrackerEngine(
     private val repository: ZeeboardRepository,
     private val scope: CoroutineScope,
     private val persistScope: CoroutineScope,
-    private val onLargeDeletionDetected: (deletedChunk: String) -> Unit
+    private val onLargeDeletionDetected: (deletedChunk: String) -> Unit,
+    private val vaultEnabled: () -> Boolean = { true }
 ) {
     private var currentSessionId: String = UUID.randomUUID().toString()
     private var activePackage: String = ""
@@ -118,8 +119,25 @@ class TypingTrackerEngine(
         }
     }
 
+    /** Logs a block removed by the Text Editing panel (selection delete / clear all) to the vault. */
+    fun recordManualDeletion(deleted: String, fieldText: String) {
+        // The following field read would see the same drop; skip that one so it is not stored twice.
+        markSendAction()
+        if (isPaused || !vaultEnabled() || deleted.isBlank()) return
+        val pkg = activePackage
+        val label = activeAppLabel
+        persistScope.launch {
+            repository.recordDeletedText(
+                packageName = pkg,
+                appLabel = label,
+                deletedText = deleted,
+                contextBefore = fieldText.takeLast(4000)
+            )
+        }
+    }
+
     private fun recordDeletionChunk(oldText: String, newText: String) {
-        if (oldText.isBlank()) return
+        if (oldText.isBlank() || !vaultEnabled()) return
         val deletedPortion = extractDeletedDifference(oldText, newText)
         if (deletedPortion.isNotBlank()) {
             onLargeDeletionDetected(deletedPortion)
@@ -130,7 +148,7 @@ class TypingTrackerEngine(
                     packageName = pkg,
                     appLabel = label,
                     deletedText = deletedPortion,
-                    contextBefore = oldText
+                    contextBefore = oldText.takeLast(4000)
                 )
             }
         }

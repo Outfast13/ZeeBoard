@@ -155,7 +155,7 @@ fun ClipboardScreen(
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = clip.text,
+                                            text = clip.text.take(400),
                                             style = MaterialTheme.typography.bodyMedium,
                                             maxLines = 4,
                                             overflow = TextOverflow.Ellipsis

@@ -55,6 +55,9 @@ interface TypingHistoryDao {
     @Query("DELETE FROM typing_history WHERE sessionId IN (:sessionIds)")
     suspend fun deleteSessions(sessionIds: List<String>)
 
+    @Query("DELETE FROM typing_history WHERE timestamp < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long)
+
     @Query("DELETE FROM typing_history WHERE id = :id")
     suspend fun deleteById(id: Long)
 
@@ -94,6 +97,12 @@ interface DeletedTextDao {
     @Query("DELETE FROM deleted_text_vault WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 
+    @Query("DELETE FROM deleted_text_vault WHERE timestamp < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long)
+
+    @Query("DELETE FROM deleted_text_vault WHERE id NOT IN (SELECT id FROM deleted_text_vault ORDER BY timestamp DESC LIMIT :max)")
+    suspend fun trimTo(max: Int)
+
     @Query("DELETE FROM deleted_text_vault WHERE id = :id")
     suspend fun deleteById(id: Long)
 
@@ -122,6 +131,22 @@ interface ClipboardDao {
 
     @Query("DELETE FROM clipboard_items WHERE tier = 'RECENT' AND timestamp < :cutoffTimestamp")
     suspend fun pruneExpiredRecent(cutoffTimestamp: Long)
+
+    /** Keyboard drawer rows with the text cut in SQL, so huge clips never reach the UI thread. */
+    @Query("SELECT id, substr(text, 1, :previewChars) AS text, tier, timestamp FROM clipboard_items WHERE tier IN ('PINNED', 'RECENT') ORDER BY CASE WHEN tier = 'PINNED' THEN 0 ELSE 1 END, timestamp DESC LIMIT 60")
+    fun observeKeyboardClipboardPreview(previewChars: Int): Flow<List<ClipboardItemEntity>>
+
+    @Query("SELECT text FROM clipboard_items WHERE id = :id")
+    suspend fun getText(id: Long): String?
+
+    @Query("SELECT * FROM clipboard_items")
+    suspend fun getAll(): List<ClipboardItemEntity>
+
+    @Query("DELETE FROM clipboard_items")
+    suspend fun clearAll()
+
+    @Query("DELETE FROM clipboard_items WHERE tier = 'RECENT' AND id NOT IN (SELECT id FROM clipboard_items WHERE tier = 'RECENT' ORDER BY timestamp DESC LIMIT :limit)")
+    suspend fun pruneRecentOverLimit(limit: Int)
 
     @Query("SELECT COUNT(*) FROM clipboard_items")
     fun observeCount(): Flow<Int>

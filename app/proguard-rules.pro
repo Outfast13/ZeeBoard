@@ -11,8 +11,6 @@
 -keep class com.zeeboard.app.MainActivity { *; }
 -keep class com.zeeboard.app.ZeeboardApp { *; }
 
-# ---- Theme preferences (enum names are persisted by name in DataStore) ----
--keepclassmembers enum com.zeeboard.app.theme.ThemePreset { *; }
 
 # ---- Attributes needed by reflection, generics and Kotlin ----
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*,SourceFile,LineNumberTable

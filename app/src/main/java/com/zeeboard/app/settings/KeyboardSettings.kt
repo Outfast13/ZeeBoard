@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -44,6 +45,10 @@ val VOICE_LANGUAGES = listOf(
 
 data class KeyboardSettings(
     // layout & size
+    val keyGapDp: Float = 6f,
+    val rowGapDp: Float = 8f,
+    val cornerRadiusDp: Float = 10f,
+    val oneHandedWidth: Float = 0.84f,
     val heightScale: Float = 1.0f,
     val bottomPaddingDp: Int = 0,
     val oneHanded: OneHandedMode = OneHandedMode.OFF,
@@ -56,6 +61,10 @@ data class KeyboardSettings(
     val showSuggestions: Boolean = true,
     val doubleSpacePeriod: Boolean = true,
     val glideTyping: Boolean = true,
+    val glideSensitivity: Float = 1.0f,
+    val trailFadeMs: Int = 180,
+    val autoSpaceAfterGlide: Boolean = true,
+    val nextWordPrediction: Boolean = true,
     val showGlideTrail: Boolean = true,
     val longPressAlternates: Boolean = true,
     val longPressDelayMs: Int = 300,
@@ -69,6 +78,27 @@ data class KeyboardSettings(
     val hapticStrength: Int = 90,
     val soundEnabled: Boolean = false,
     val soundVolume: Float = 0.5f,
+    // motion
+    val motionEnabled: Boolean = true,
+    val animationSpeed: Float = 1.0f,
+    // toolbar + text editing
+    val toolbarOrder: String = DEFAULT_TOOLBAR,
+    val toolbarHidden: Set<String> = emptySet(),
+    val textEditHidden: Set<String> = emptySet(),
+    val wordJumpStep: Int = 1,
+    val deleteRepeatMs: Int = 60,
+    val clearAllConfirm: Boolean = true,
+    // privacy, logging, clipboard, vault
+    val loggingEnabled: Boolean = true,
+    val autoPauseSensitive: Boolean = true,
+    val excludedApps: Set<String> = emptySet(),
+    val historyRetentionDays: Int = 0,
+    val vaultCapture: Boolean = true,
+    val vaultMaxItems: Int = 200,
+    val clipboardMaxItems: Int = 100,
+    val clipboardRetentionHours: Int = 48,
+    val clipPreviewChars: Int = 400,
+    val maxClipChars: Int = 100_000,
     // voice
     val voiceLanguage: String = "en-US",
     val voiceTransliterate: Boolean = false,
@@ -78,9 +108,41 @@ data class KeyboardSettings(
     val dynamicColor: Boolean = true
 )
 
+const val DEFAULT_TOOLBAR = "HISTORY,DELETED,CLIPBOARD,TEXT_EDIT,MIC,INCOGNITO,SETTINGS"
+
+/** Animation duration in ms after applying the user's motion preferences (0 = no animation). */
+fun KeyboardSettings.anim(baseMs: Int): Int =
+    if (!motionEnabled) 0 else (baseMs / animationSpeed.coerceIn(0.25f, 3f)).toInt()
+
 class KeyboardSettingsStore(private val context: Context) {
 
     private object K {
+        val KEY_GAP = floatPreferencesKey("key_gap_dp")
+        val ROW_GAP = floatPreferencesKey("row_gap_dp")
+        val CORNER = floatPreferencesKey("corner_radius_dp")
+        val ONE_HAND_W = floatPreferencesKey("one_handed_width")
+        val GLIDE_SENS = floatPreferencesKey("glide_sensitivity")
+        val TRAIL_MS = intPreferencesKey("trail_fade_ms")
+        val AUTO_SPACE = booleanPreferencesKey("auto_space_glide")
+        val NEXT_WORD = booleanPreferencesKey("next_word")
+        val MOTION = booleanPreferencesKey("motion_enabled")
+        val ANIM_SPEED = floatPreferencesKey("animation_speed")
+        val TOOLBAR_ORDER = stringPreferencesKey("toolbar_order")
+        val TOOLBAR_HIDDEN = stringSetPreferencesKey("toolbar_hidden")
+        val TEXTEDIT_HIDDEN = stringSetPreferencesKey("textedit_hidden")
+        val WORD_STEP = intPreferencesKey("word_jump_step")
+        val DELETE_REPEAT = intPreferencesKey("delete_repeat_ms")
+        val CLEAR_CONFIRM = booleanPreferencesKey("clear_all_confirm")
+        val LOGGING = booleanPreferencesKey("logging_enabled")
+        val AUTO_PAUSE = booleanPreferencesKey("auto_pause_sensitive")
+        val EXCLUDED = stringSetPreferencesKey("excluded_apps")
+        val RETENTION_DAYS = intPreferencesKey("history_retention_days")
+        val VAULT_CAPTURE = booleanPreferencesKey("vault_capture")
+        val VAULT_MAX = intPreferencesKey("vault_max_items")
+        val CLIP_MAX = intPreferencesKey("clip_max_items")
+        val CLIP_HOURS = intPreferencesKey("clip_retention_hours")
+        val CLIP_PREVIEW = intPreferencesKey("clip_preview_chars")
+        val CLIP_MAX_CHARS = intPreferencesKey("clip_max_chars")
         val HEIGHT = floatPreferencesKey("height_scale")
         val BOTTOM_PAD = intPreferencesKey("bottom_padding_dp")
         val ONE_HANDED = stringPreferencesKey("one_handed")
@@ -118,6 +180,32 @@ class KeyboardSettingsStore(private val context: Context) {
     private fun read(p: Preferences): KeyboardSettings {
         val d = KeyboardSettings()
         return KeyboardSettings(
+            keyGapDp = p[K.KEY_GAP] ?: d.keyGapDp,
+            rowGapDp = p[K.ROW_GAP] ?: d.rowGapDp,
+            cornerRadiusDp = p[K.CORNER] ?: d.cornerRadiusDp,
+            oneHandedWidth = p[K.ONE_HAND_W] ?: d.oneHandedWidth,
+            glideSensitivity = p[K.GLIDE_SENS] ?: d.glideSensitivity,
+            trailFadeMs = p[K.TRAIL_MS] ?: d.trailFadeMs,
+            autoSpaceAfterGlide = p[K.AUTO_SPACE] ?: d.autoSpaceAfterGlide,
+            nextWordPrediction = p[K.NEXT_WORD] ?: d.nextWordPrediction,
+            motionEnabled = p[K.MOTION] ?: d.motionEnabled,
+            animationSpeed = p[K.ANIM_SPEED] ?: d.animationSpeed,
+            toolbarOrder = p[K.TOOLBAR_ORDER] ?: d.toolbarOrder,
+            toolbarHidden = p[K.TOOLBAR_HIDDEN] ?: d.toolbarHidden,
+            textEditHidden = p[K.TEXTEDIT_HIDDEN] ?: d.textEditHidden,
+            wordJumpStep = p[K.WORD_STEP] ?: d.wordJumpStep,
+            deleteRepeatMs = p[K.DELETE_REPEAT] ?: d.deleteRepeatMs,
+            clearAllConfirm = p[K.CLEAR_CONFIRM] ?: d.clearAllConfirm,
+            loggingEnabled = p[K.LOGGING] ?: d.loggingEnabled,
+            autoPauseSensitive = p[K.AUTO_PAUSE] ?: d.autoPauseSensitive,
+            excludedApps = p[K.EXCLUDED] ?: d.excludedApps,
+            historyRetentionDays = p[K.RETENTION_DAYS] ?: d.historyRetentionDays,
+            vaultCapture = p[K.VAULT_CAPTURE] ?: d.vaultCapture,
+            vaultMaxItems = p[K.VAULT_MAX] ?: d.vaultMaxItems,
+            clipboardMaxItems = p[K.CLIP_MAX] ?: d.clipboardMaxItems,
+            clipboardRetentionHours = p[K.CLIP_HOURS] ?: d.clipboardRetentionHours,
+            clipPreviewChars = p[K.CLIP_PREVIEW] ?: d.clipPreviewChars,
+            maxClipChars = p[K.CLIP_MAX_CHARS] ?: d.maxClipChars,
             heightScale = p[K.HEIGHT] ?: d.heightScale,
             bottomPaddingDp = p[K.BOTTOM_PAD] ?: d.bottomPaddingDp,
             oneHanded = enumOf(p[K.ONE_HANDED], d.oneHanded),
@@ -150,6 +238,32 @@ class KeyboardSettingsStore(private val context: Context) {
     }
 
     private fun write(p: androidx.datastore.preferences.core.MutablePreferences, s: KeyboardSettings) {
+        p[K.KEY_GAP] = s.keyGapDp
+        p[K.ROW_GAP] = s.rowGapDp
+        p[K.CORNER] = s.cornerRadiusDp
+        p[K.ONE_HAND_W] = s.oneHandedWidth
+        p[K.GLIDE_SENS] = s.glideSensitivity
+        p[K.TRAIL_MS] = s.trailFadeMs
+        p[K.AUTO_SPACE] = s.autoSpaceAfterGlide
+        p[K.NEXT_WORD] = s.nextWordPrediction
+        p[K.MOTION] = s.motionEnabled
+        p[K.ANIM_SPEED] = s.animationSpeed
+        p[K.TOOLBAR_ORDER] = s.toolbarOrder
+        p[K.TOOLBAR_HIDDEN] = s.toolbarHidden
+        p[K.TEXTEDIT_HIDDEN] = s.textEditHidden
+        p[K.WORD_STEP] = s.wordJumpStep
+        p[K.DELETE_REPEAT] = s.deleteRepeatMs
+        p[K.CLEAR_CONFIRM] = s.clearAllConfirm
+        p[K.LOGGING] = s.loggingEnabled
+        p[K.AUTO_PAUSE] = s.autoPauseSensitive
+        p[K.EXCLUDED] = s.excludedApps
+        p[K.RETENTION_DAYS] = s.historyRetentionDays
+        p[K.VAULT_CAPTURE] = s.vaultCapture
+        p[K.VAULT_MAX] = s.vaultMaxItems
+        p[K.CLIP_MAX] = s.clipboardMaxItems
+        p[K.CLIP_HOURS] = s.clipboardRetentionHours
+        p[K.CLIP_PREVIEW] = s.clipPreviewChars
+        p[K.CLIP_MAX_CHARS] = s.maxClipChars
         p[K.HEIGHT] = s.heightScale
         p[K.BOTTOM_PAD] = s.bottomPaddingDp
         p[K.ONE_HANDED] = s.oneHanded.name

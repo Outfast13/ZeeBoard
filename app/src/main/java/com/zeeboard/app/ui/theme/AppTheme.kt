@@ -82,6 +82,8 @@ private val LightFallback = lightColorScheme(
     surfaceContainerHighest = Color(0xFFE2E2E9)
 )
 
+internal fun fallbackColorScheme(dark: Boolean): ColorScheme = if (dark) DarkFallback else LightFallback
+
 /**
  * Companion-app theme. Follows the system light/dark setting and uses Material You (Monet)
  * colors on Android 12+, falling back to a hand-tuned blue palette on older devices.

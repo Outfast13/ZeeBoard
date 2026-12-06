@@ -139,7 +139,7 @@ fun HistoryScreen(
                                         }
                                         Spacer(Modifier.size(4.dp))
                                         Text(
-                                            text = summary.latest.text,
+                                            text = summary.latest.text.take(400),
                                             style = MaterialTheme.typography.bodyMedium,
                                             maxLines = 3,
                                             overflow = TextOverflow.Ellipsis

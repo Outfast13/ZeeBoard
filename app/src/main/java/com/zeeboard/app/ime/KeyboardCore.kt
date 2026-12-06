@@ -1,5 +1,14 @@
 package com.zeeboard.app.ime
 
+import android.os.SystemClock
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -38,6 +47,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeeboard.app.settings.KeyboardSettings
+import com.zeeboard.app.settings.anim
 import com.zeeboard.app.theme.KeyboardThemeConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -48,9 +58,13 @@ import kotlin.math.max
 
 enum class KeyboardKind { TEXT, EMAIL, URL, NUMBER, PHONE }
 
+enum class CaretMove { LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT, HOME, END }
+
 /** Everything the keyboard UI can ask the IME service to do. */
 interface KeyboardActions {
     fun commitText(text: String)
+    /** A word decoded from a glide gesture; adds a leading space when needed. */
+    fun commitGlideWord(text: String, isWord: Boolean)
     fun deleteBackward()
     fun deleteWordBackward()
     fun replaceLast(text: String)
@@ -59,18 +73,24 @@ interface KeyboardActions {
     fun replaceAllText(text: String)
     fun togglePin(id: Long, pinned: Boolean)
     fun saveToVault(id: Long)
+    fun commitClip(id: Long)
     fun toggleIncognito()
-    fun dismissQuickRestore()
     fun openApp()
+    fun openSettings()
     fun keyFeedback()
+    fun scrubTick()
     fun sendGif(file: File)
     fun recordEmoji(emoji: String)
     fun toggleVoice()
     fun pickSuggestion(word: String)
-    /** [keyCode] is a KeyEvent.KEYCODE_DPAD_* value; [extend] holds Shift so the selection grows. */
-    fun moveCaret(keyCode: Int, extend: Boolean)
-    /** One of android.R.id.selectAll / copy / paste. */
+    // Text Editing panel
+    fun setSelecting(on: Boolean)
+    fun moveCaret(move: CaretMove, extend: Boolean)
+    /** One of android.R.id.selectAll / cut / copy / paste. */
     fun editCommand(id: Int)
+    /** [step] is the hold-repeat index: 0 = first press, then accelerating. */
+    fun deleteAction(step: Int)
+    fun clearAll()
 }
 
 internal class RectHolder { var rect: Rect = Rect.Zero }
@@ -80,6 +100,8 @@ internal class KeyGeometry {
     var overlayOrigin: Offset = Offset.Zero
     var overlaySize: IntSize = IntSize.Zero
     fun hit(p: Offset): String? = rects.entries.firstOrNull { it.value.contains(p) }?.key
+    /** Real on-screen key centers (window coordinates), so decoding follows layout, one-handed mode and density. */
+    fun centers(): Map<String, Offset> = rects.mapValues { it.value.center }
 }
 
 internal class KeyPreviewState {
@@ -88,6 +110,8 @@ internal class KeyPreviewState {
     var token = 0
 }
 
+internal class TrailPoint(val pos: Offset, val time: Long)
+
 /** Shared state for all keys: settings, callbacks, glide geometry and the key-preview bubble. */
 internal class KeyEnv(
     val settings: KeyboardSettings,
@@ -95,7 +119,7 @@ internal class KeyEnv(
     val scope: CoroutineScope,
     val geometry: KeyGeometry,
     val preview: KeyPreviewState,
-    val trail: SnapshotStateList<Offset>,
+    val trail: SnapshotStateList<TrailPoint>,
     val decoder: GlideDecoder,
     val keyHeight: Dp,
     val touchSlop: Float
@@ -103,12 +127,17 @@ internal class KeyEnv(
     var shifted: Boolean = false
 }
 
+private const val LETTER_SP = 22f
+private const val SPECIAL_SP = 14f
+
 /**
- * One shape, one border rule and one pressed-state rule for *every* key so the keyboard feels uniform.
+ * One shape, one border rule and one pressed-state rule for every key. Press and release are animated:
+ * the corner radius morphs (fast ease-out in, springy release) and the fill shifts tonally.
  */
 @Composable
 internal fun KeyBase(
     theme: KeyboardThemeConfig,
+    settings: KeyboardSettings,
     baseColor: Color,
     modifier: Modifier = Modifier,
     height: Dp,
@@ -120,12 +149,27 @@ internal fun KeyBase(
     content: @Composable BoxScope.() -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(cornerRadius ?: theme.keyCornerRadiusDp.dp)
-    val fill = when {
-        pressed -> lerp(baseColor, pressTint, 0.38f)
+    val baseRadius = cornerRadius ?: settings.cornerRadiusDp.dp
+    val pressedRadius = if (cornerRadius != null) cornerRadius else baseRadius * 1.9f
+
+    val radiusSpec: AnimationSpec<Dp> = when {
+        !settings.motionEnabled -> snap()
+        pressed -> tween(settings.anim(60), easing = FastOutSlowInEasing)
+        else -> spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium)
+    }
+    val radius by animateDpAsState(if (pressed) pressedRadius else baseRadius, radiusSpec, label = "keyRadius")
+
+    val target = when {
+        pressed -> lerp(baseColor, pressTint, 0.28f)
         isHighlighted -> lerp(baseColor, theme.accentColor, 0.3f)
         else -> baseColor
     }
+    val fill by animateColorAsState(
+        targetValue = target,
+        animationSpec = if (settings.motionEnabled) tween(settings.anim(70)) else snap(),
+        label = "keyFill"
+    )
+    val shape = RoundedCornerShape(radius.coerceAtLeast(0.dp))
     val latestGesture = rememberUpdatedState(gesture)
 
     Box(
@@ -149,7 +193,7 @@ internal fun KeyBase(
     )
 }
 
-/** Functional key (shift, ?123, comma, emoji...): fires on touch-down for the lowest possible latency. */
+/** Modifier / function key (shift, ?123, comma, period, emoji): secondaryContainer with onSecondaryContainer content. */
 @Composable
 internal fun SimpleKey(
     label: String,
@@ -163,29 +207,29 @@ internal fun SimpleKey(
     onDown: () -> Unit
 ) {
     val latestOnDown = rememberUpdatedState(onDown)
+    val content = if (isSpecial) theme.specialTextColor else theme.keyTextColor
     KeyBase(
         theme = theme,
+        settings = env.settings,
         baseColor = if (isSpecial) theme.specialKeyFillColor else theme.keyFillColor,
         modifier = modifier,
         height = env.keyHeight,
         isHighlighted = isHighlighted,
-        gesture = { setPressed ->
-            keyTapGesture(env, setPressed) { latestOnDown.value() }
-        }
+        gesture = { setPressed -> keyTapGesture(env, setPressed) { latestOnDown.value() } }
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = iconDescription,
-                tint = if (isHighlighted) theme.accentColor else theme.keyTextColor,
-                modifier = Modifier.size(20.dp)
+                tint = if (isHighlighted) theme.accentColor else content,
+                modifier = Modifier.size(22.dp)
             )
         } else {
             Text(
                 text = label,
-                color = if (isHighlighted) theme.accentColor else theme.keyTextColor,
-                fontSize = (theme.specialTextSp * env.settings.labelScale).sp,
-                fontWeight = if (theme.letterRegularWeight) FontWeight.Normal else FontWeight.Medium
+                color = if (isHighlighted) theme.accentColor else content,
+                fontSize = (SPECIAL_SP * env.settings.labelScale).sp,
+                fontWeight = FontWeight.Medium
             )
         }
     }
@@ -216,6 +260,7 @@ internal fun LetterKey(
 
     KeyBase(
         theme = theme,
+        settings = env.settings,
         baseColor = theme.keyFillColor,
         modifier = modifier,
         height = height,
@@ -230,17 +275,17 @@ internal fun LetterKey(
         Text(
             text = label,
             color = theme.keyTextColor,
-            fontSize = (theme.letterTextSp * env.settings.labelScale).sp,
-            fontWeight = if (theme.letterRegularWeight) FontWeight.Normal else FontWeight.Medium
+            fontSize = (LETTER_SP * env.settings.labelScale).sp,
+            fontWeight = FontWeight.Normal
         )
         if (alt != null && env.settings.showKeyHints) {
             Text(
                 text = alt,
-                color = theme.keyTextColor.copy(alpha = 0.45f),
-                fontSize = (9 * env.settings.labelScale).sp,
+                color = theme.keyTextColor.copy(alpha = 0.55f),
+                fontSize = (9.5f * env.settings.labelScale).sp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 2.dp, end = 4.dp)
+                    .padding(top = 3.dp, end = 5.dp)
             )
         }
     }
@@ -292,9 +337,10 @@ private suspend fun PointerInputScope.letterGesture(
 
         val canGlide = settings.glideTyping && glideId != null
         val startWindow = bounds.rect.topLeft + down.position
-        val glideThreshold = max(env.touchSlop * 3f, bounds.rect.width * 0.9f)
-        val path = ArrayList<String>()
-        if (glideId != null) path.add(glideId)
+        val glideThreshold = max(env.touchSlop * 3f, bounds.rect.width * 0.9f) / settings.glideSensitivity.coerceIn(0.5f, 2f)
+        val keyPath = ArrayList<String>()
+        val points = ArrayList<Offset>()
+        if (glideId != null) keyPath.add(glideId)
         var gliding = false
         var longPressed = false
 
@@ -321,15 +367,17 @@ private suspend fun PointerInputScope.letterGesture(
                 if (!gliding && (windowPos - startWindow).getDistance() > glideThreshold) {
                     gliding = true
                     longJob?.cancel()
-                    env.actions.deleteBackward() // remove the first letter that was committed on touch-down
+                    env.actions.replaceLast("") // remove the first letter that was committed on touch-down
                     env.preview.label = null
                     env.trail.clear()
-                    env.trail.add(startWindow)
+                    points.add(startWindow)
+                    env.trail.add(TrailPoint(startWindow, SystemClock.uptimeMillis()))
                 }
                 if (gliding) {
-                    if (settings.showGlideTrail) env.trail.add(windowPos)
+                    points.add(windowPos)
+                    if (settings.showGlideTrail) env.trail.add(TrailPoint(windowPos, SystemClock.uptimeMillis()))
                     val key = env.geometry.hit(windowPos)
-                    if (key != null && path.last() != key) path.add(key)
+                    if (key != null && keyPath.last() != key) keyPath.add(key)
                     change.consume()
                 }
             }
@@ -337,18 +385,17 @@ private suspend fun PointerInputScope.letterGesture(
         longJob?.cancel()
 
         if (gliding) {
-            env.trail.clear()
-            val word = env.decoder.decode(path)
-            val text = word ?: path.joinToString("")
-            val out = if (wasShifted && text.isNotEmpty()) text.replaceFirstChar { it.uppercaseChar() } else text
-            env.actions.commitText(if (word != null) "$out " else out)
+            // The trail is not cleared here: it fades out on its own (see the overlay in the keyboard view).
+            val keyWidth = env.geometry.rects["q"]?.width ?: bounds.rect.width
+            val word = env.decoder.decode(points, keyPath, env.geometry.centers(), keyWidth)
+            val raw = word ?: keyPath.joinToString("")
+            val out = if (wasShifted && raw.isNotEmpty()) raw.replaceFirstChar { it.uppercaseChar() } else raw
+            env.actions.commitGlideWord(out, word != null)
         }
         setPressed(false)
 
-        env.scope.launch {
-            delay(70L)
-            if (env.preview.token == token) env.preview.label = null
-        }
+        // Hide the preview on lift; the bubble animates its own 90ms fade-out.
+        if (env.preview.token == token) env.preview.label = null
     }
 }
 
@@ -365,13 +412,14 @@ internal suspend fun PointerInputScope.backspaceGesture(
 
         var isSwiping = false
         var swipeAccum = 0f
+        val interval = env.settings.deleteRepeatMs.toLong().coerceAtLeast(20L)
         val repeatJob = env.scope.launch {
             delay(380L)
             var repeats = 0
             while (!isSwiping) {
                 env.actions.deleteBackward()
                 repeats++
-                delay(if (repeats > 12) 35L else 55L)
+                delay(if (repeats > 12) (interval * 0.6f).toLong().coerceAtLeast(16L) else interval)
             }
         }
 
@@ -395,7 +443,7 @@ internal suspend fun PointerInputScope.backspaceGesture(
     }
 }
 
-/** Tap inserts a space; a horizontal drag scrubs the cursor one character per 18px. */
+/** Tap inserts a space; a horizontal drag scrubs the cursor one character per 18px with a haptic tick. */
 internal suspend fun PointerInputScope.spaceGesture(
     env: KeyEnv,
     setPressed: (Boolean) -> Unit
@@ -430,6 +478,7 @@ internal suspend fun PointerInputScope.spaceGesture(
                 if (steps != 0) {
                     scrubAccum -= steps * stepPx
                     env.actions.moveCursor(steps)
+                    env.actions.scrubTick()
                 }
                 change.consume()
             }
@@ -438,22 +487,24 @@ internal suspend fun PointerInputScope.spaceGesture(
     }
 }
 
-/** Fires [onStep] on touch-down, then repeats while held (used by the Text Editing D-pad). */
+/** Fires [onStep] (with the repeat index) on touch-down, then repeats while held. */
 internal suspend fun PointerInputScope.repeatGesture(
     env: KeyEnv,
     setPressed: (Boolean) -> Unit,
-    onStep: () -> Unit
+    intervalMs: Long = 60L,
+    onStep: (Int) -> Unit
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         setPressed(true)
         env.actions.keyFeedback()
-        onStep()
+        onStep(0)
         val repeatJob = env.scope.launch {
             delay(350L)
+            var i = 1
             while (true) {
-                onStep()
-                delay(60L)
+                onStep(i++)
+                delay(intervalMs)
             }
         }
         while (true) {

@@ -126,7 +126,7 @@ fun DeletedScreen(
                                         }
                                         Spacer(Modifier.size(4.dp))
                                         Text(
-                                            text = item.deletedText,
+                                            text = item.deletedText.take(400),
                                             style = MaterialTheme.typography.bodyMedium,
                                             maxLines = if (expanded) Int.MAX_VALUE else 3,
                                             overflow = TextOverflow.Ellipsis

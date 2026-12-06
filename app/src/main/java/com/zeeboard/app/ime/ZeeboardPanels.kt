@@ -1,6 +1,14 @@
 package com.zeeboard.app.ime
 
 import android.view.KeyEvent
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.heightIn
+import com.zeeboard.app.settings.KeyboardSettings
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowLeft
@@ -233,12 +241,12 @@ internal fun EmojiPanel(
 // ───────────────────────────── Drawers ─────────────────────────────
 
 @Composable
-internal fun HistoryDrawer(theme: KeyboardThemeConfig, height: Dp, items: List<TypingHistoryEntity>, actions: KeyboardActions) {
+internal fun HistoryDrawer(theme: KeyboardThemeConfig, height: Dp, items: List<TypingHistoryEntity>, actions: KeyboardActions, previewChars: Int) {
     DrawerList("Typing History", items.size, theme, height, "No typing history saved yet.") {
         items(items, key = { it.id }) { item ->
             DrawerRowCard(
                 header = "${item.appLabel} • ${formatTime(item.timestamp)}",
-                body = item.text,
+                body = item.text.take(previewChars),
                 theme = theme,
                 onClick = { actions.commitText(item.text) }
             ) {
@@ -249,12 +257,12 @@ internal fun HistoryDrawer(theme: KeyboardThemeConfig, height: Dp, items: List<T
 }
 
 @Composable
-internal fun DeletedDrawer(theme: KeyboardThemeConfig, height: Dp, items: List<DeletedTextEntity>, actions: KeyboardActions) {
+internal fun DeletedDrawer(theme: KeyboardThemeConfig, height: Dp, items: List<DeletedTextEntity>, actions: KeyboardActions, previewChars: Int) {
     DrawerList("Deleted Vault", items.size, theme, height, "No large deletions recorded yet.") {
         items(items, key = { it.id }) { item ->
             DrawerRowCard(
                 header = "${item.appLabel} • ${formatTime(item.timestamp)}",
-                body = item.deletedText,
+                body = item.deletedText.take(previewChars),
                 theme = theme,
                 onClick = { actions.commitText(item.deletedText) }
             ) {}
@@ -262,6 +270,7 @@ internal fun DeletedDrawer(theme: KeyboardThemeConfig, height: Dp, items: List<D
     }
 }
 
+/** Rows arrive with the text already cut in SQL; tapping fetches the full clip lazily from the database. */
 @Composable
 internal fun ClipboardDrawer(theme: KeyboardThemeConfig, height: Dp, items: List<ClipboardItemEntity>, actions: KeyboardActions) {
     DrawerList("Clipboard", items.size, theme, height, "Clipboard is empty.") {
@@ -272,7 +281,7 @@ internal fun ClipboardDrawer(theme: KeyboardThemeConfig, height: Dp, items: List
                 body = clip.text,
                 theme = theme,
                 highlighted = isPinned,
-                onClick = { actions.commitText(clip.text) }
+                onClick = { actions.commitClip(clip.id) }
             ) {
                 DrawerIconAction(
                     icon = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
@@ -310,10 +319,10 @@ private fun DrawerList(
         ) {
             Text(title, color = theme.accentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(6.dp))
-            Surface(shape = CircleShape, color = theme.accentColor.copy(alpha = 0.18f)) {
+            Surface(shape = CircleShape, color = theme.specialKeyFillColor) {
                 Text(
                     text = count.toString(),
-                    color = theme.accentColor,
+                    color = theme.specialTextColor,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
@@ -341,7 +350,7 @@ private fun DrawerRowCard(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (highlighted) lerp(theme.keyFillColor, theme.accentColor, 0.14f) else theme.keyFillColor,
+        color = if (highlighted) theme.specialKeyFillColor else theme.keyFillColor,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
@@ -372,12 +381,12 @@ private fun DrawerRowCard(
 private fun DrawerTextAction(label: String, theme: KeyboardThemeConfig, onClick: () -> Unit) {
     Surface(
         shape = CircleShape,
-        color = theme.accentColor.copy(alpha = 0.18f),
+        color = theme.specialKeyFillColor,
         modifier = Modifier.padding(start = 8.dp, end = 6.dp).clickable(onClick = onClick)
     ) {
         Text(
             label,
-            color = theme.accentColor,
+            color = theme.specialTextColor,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -396,33 +405,31 @@ private fun formatTime(ts: Long): String = SimpleDateFormat("MMM dd, hh:mm a", L
 
 // ───────────────────────────── Suggestion strip ─────────────────────────────
 
-/** Gboard-style strip: [what you typed] | [best completion] | [next completion]. */
+/** Three evenly spaced candidates split by hairlines; the best match sits in the center in a heavier weight. */
 @Composable
 internal fun SuggestionStrip(
     theme: KeyboardThemeConfig,
-    typed: String,
-    suggestions: List<String>,
-    actions: KeyboardActions
+    candidates: List<String>,
+    actions: KeyboardActions,
+    onTools: () -> Unit
 ) {
-    val divider = theme.keyTextColor.copy(alpha = 0.14f)
-    val slots = listOf(
-        typed to true,
-        suggestions.getOrNull(0).orEmpty() to false,
-        suggestions.getOrNull(1).orEmpty() to false
-    )
+    val slots = listOf(candidates.getOrNull(1).orEmpty(), candidates.getOrNull(0).orEmpty(), candidates.getOrNull(2).orEmpty())
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        slots.forEachIndexed { index, (word, isLiteral) ->
+        IconButton(onClick = onTools, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Filled.Apps, contentDescription = "Toolbar", tint = theme.keyTextColor.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+        }
+        slots.forEachIndexed { index, word ->
             if (index > 0) {
                 Box(
                     modifier = Modifier
                         .width(1.dp)
                         .height(22.dp)
-                        .background(divider)
+                        .background(theme.keyTextColor.copy(alpha = 0.14f))
                 )
             }
             Box(
@@ -436,13 +443,13 @@ internal fun SuggestionStrip(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (isLiteral && word.isNotEmpty()) "\"$word\"" else word,
+                    text = word,
                     color = if (index == 1) theme.keyTextColor else theme.keyTextColor.copy(alpha = 0.75f),
                     fontSize = 16.sp,
                     fontWeight = if (index == 1) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 )
             }
         }
@@ -451,7 +458,10 @@ internal fun SuggestionStrip(
 
 // ───────────────────────────── Text Editing ─────────────────────────────
 
-/** Gboard-style Text Editing panel: select all, copy, a hold-to-repeat D-pad with SELECT, paste, delete. */
+/**
+ * Text Editing panel. Selection, caret moves, cut/copy/paste, delete and clear-all are all done through the
+ * InputConnection (setSelection / commitText / context-menu actions) so they work in multi-line editors too.
+ */
 @Composable
 internal fun TextEditingPanel(
     theme: KeyboardThemeConfig,
@@ -459,37 +469,46 @@ internal fun TextEditingPanel(
     height: Dp,
     onClose: () -> Unit
 ) {
-    var selecting by remember { mutableStateOf(false) }
+    val settings = env.settings
     val actions = env.actions
-    val panelColor = lerp(theme.backgroundColor, theme.keyFillColor, 0.5f)
-    val dpadSize = min(height - 48.dp - 24.dp, 176.dp)
+    var selecting by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    fun shown(id: String) = id !in settings.textEditHidden
+
+    DisposableEffect(Unit) { onDispose { actions.setSelecting(false) } }
+    LaunchedEffect(confirmClear) {
+        if (confirmClear) {
+            delay(2500L)
+            confirmClear = false
+        }
+    }
+
+    val dpadSize = min(height - 44.dp - 52.dp - 16.dp, 156.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .height(height)
-            .background(panelColor)
+            .background(theme.backgroundColor)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(44.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onClose) {
+            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.keyTextColor)
             }
             Text(
                 text = "Text Editing",
                 color = theme.keyTextColor,
-                fontSize = 20.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp)
+                modifier = Modifier.weight(1f).padding(start = 4.dp)
             )
-            IconButton(onClick = onClose) {
+            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Filled.Keyboard, contentDescription = "Keyboard", tint = theme.keyTextColor)
             }
         }
@@ -498,90 +517,158 @@ internal fun TextEditingPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
             ) {
-                EditAction(Icons.Filled.SelectAll, "SELECT ALL", theme) { actions.editCommand(android.R.id.selectAll) }
-                EditAction(Icons.Filled.ContentCopy, "COPY", theme) { actions.editCommand(android.R.id.copy) }
+                if (shown("SELECT_ALL")) ActionPill(Icons.Filled.SelectAll, "SELECT ALL", theme, env) { actions.editCommand(android.R.id.selectAll) }
+                if (shown("COPY")) ActionPill(Icons.Filled.ContentCopy, "COPY", theme, env) { actions.editCommand(android.R.id.copy) }
+                if (shown("CUT")) ActionPill(Icons.Filled.ContentCut, "CUT", theme, env) { actions.editCommand(android.R.id.cut) }
             }
 
             Box(
                 modifier = Modifier
                     .size(dpadSize)
                     .clip(CircleShape)
-                    .background(theme.specialKeyFillColor)
+                    .background(theme.keyFillColor) // surfaceContainerHighest D-pad
             ) {
                 ArrowButton(Icons.Filled.ArrowDropUp, "Up", theme, env, Modifier.align(Alignment.TopCenter)) {
-                    actions.moveCaret(KeyEvent.KEYCODE_DPAD_UP, selecting)
+                    actions.moveCaret(CaretMove.UP, selecting)
                 }
                 ArrowButton(Icons.Filled.ArrowDropDown, "Down", theme, env, Modifier.align(Alignment.BottomCenter)) {
-                    actions.moveCaret(KeyEvent.KEYCODE_DPAD_DOWN, selecting)
+                    actions.moveCaret(CaretMove.DOWN, selecting)
                 }
                 ArrowButton(Icons.AutoMirrored.Filled.ArrowLeft, "Left", theme, env, Modifier.align(Alignment.CenterStart)) {
-                    actions.moveCaret(KeyEvent.KEYCODE_DPAD_LEFT, selecting)
+                    actions.moveCaret(CaretMove.LEFT, selecting)
                 }
                 ArrowButton(Icons.AutoMirrored.Filled.ArrowRight, "Right", theme, env, Modifier.align(Alignment.CenterEnd)) {
-                    actions.moveCaret(KeyEvent.KEYCODE_DPAD_RIGHT, selecting)
+                    actions.moveCaret(CaretMove.RIGHT, selecting)
                 }
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(dpadSize * 0.38f)
+                        .size(dpadSize * 0.4f)
                         .clip(CircleShape)
-                        .background(
-                            if (selecting) theme.accentColor.copy(alpha = 0.35f)
-                            else lerp(theme.specialKeyFillColor, theme.keyFillColor, 0.6f)
-                        )
+                        .background(if (selecting) theme.accentColor else theme.specialKeyFillColor)
                         .clickable {
                             actions.keyFeedback()
                             selecting = !selecting
+                            actions.setSelecting(selecting)
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "SELECT",
-                        color = if (selecting) theme.accentColor else theme.keyTextColor,
-                        fontSize = 13.sp,
+                        color = if (selecting) theme.onAccentColor else theme.specialTextColor,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
 
             Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
             ) {
-                EditAction(Icons.Filled.ContentPaste, "PASTE", theme) { actions.editCommand(android.R.id.paste) }
-                EditAction(Icons.AutoMirrored.Filled.Backspace, "DELETE", theme) { actions.deleteBackward() }
+                if (shown("PASTE")) ActionPill(Icons.Filled.ContentPaste, "PASTE", theme, env) { actions.editCommand(android.R.id.paste) }
+                ActionPill(Icons.AutoMirrored.Filled.Backspace, "DELETE", theme, env, onHold = { step -> actions.deleteAction(step) })
+                if (shown("CLEAR_ALL")) {
+                    ActionPill(
+                        icon = Icons.Filled.DeleteForever,
+                        label = if (confirmClear) "TAP AGAIN" else "CLEAR ALL",
+                        theme = theme,
+                        env = env,
+                        highlight = confirmClear
+                    ) {
+                        if (settings.clearAllConfirm && !confirmClear) {
+                            confirmClear = true
+                        } else {
+                            confirmClear = false
+                            actions.clearAll()
+                        }
+                    }
+                }
             }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (shown("HOME")) ChipPill("HOME", theme, env, Modifier.weight(1f)) { actions.moveCaret(CaretMove.HOME, selecting) }
+            if (shown("WORD_L")) ChipPill("◀ WORD", theme, env, Modifier.weight(1f)) { actions.moveCaret(CaretMove.WORD_LEFT, selecting) }
+            if (shown("WORD_R")) ChipPill("WORD ▶", theme, env, Modifier.weight(1f)) { actions.moveCaret(CaretMove.WORD_RIGHT, selecting) }
+            if (shown("END")) ChipPill("END", theme, env, Modifier.weight(1f)) { actions.moveCaret(CaretMove.END, selecting) }
         }
     }
 }
 
+/** secondaryContainer stadium pill; with [onHold] it repeats while held (used by DELETE). */
 @Composable
-private fun EditAction(icon: ImageVector, label: String, theme: KeyboardThemeConfig, onClick: () -> Unit) {
-    Column(
+private fun ActionPill(
+    icon: ImageVector,
+    label: String,
+    theme: KeyboardThemeConfig,
+    env: KeyEnv,
+    highlight: Boolean = false,
+    onHold: ((Int) -> Unit)? = null,
+    onClick: () -> Unit = {}
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val latestClick = rememberUpdatedState(onClick)
+    val latestHold = rememberUpdatedState(onHold)
+    val container = when {
+        highlight -> theme.accentColor
+        pressed -> lerp(theme.specialKeyFillColor, theme.accentColor, 0.28f)
+        else -> theme.specialKeyFillColor
+    }
+    val content = if (highlight) theme.onAccentColor else theme.specialTextColor
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .fillMaxWidth()
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(container)
+            .pointerInput(Unit) {
+                if (latestHold.value != null) {
+                    repeatGesture(env, { pressed = it }, env.settings.deleteRepeatMs.toLong().coerceAtLeast(20L)) { step ->
+                        latestHold.value?.invoke(step)
+                    }
+                } else {
+                    keyTapGesture(env, { pressed = it }) { latestClick.value() }
+                }
+            },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = label, tint = theme.keyTextColor, modifier = Modifier.size(30.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = label,
-            color = theme.keyTextColor,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
+        Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = content, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ChipPill(label: String, theme: KeyboardThemeConfig, env: KeyEnv, modifier: Modifier, onClick: () -> Unit) {
+    var pressed by remember { mutableStateOf(false) }
+    val latest = rememberUpdatedState(onClick)
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .background(if (pressed) lerp(theme.specialKeyFillColor, theme.accentColor, 0.28f) else theme.specialKeyFillColor)
+            .pointerInput(Unit) {
+                repeatGesture(env, { pressed = it }) { latest.value() }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = theme.specialTextColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -598,7 +685,7 @@ private fun ArrowButton(
     val latest = rememberUpdatedState(onStep)
     Box(
         modifier = modifier
-            .size(56.dp)
+            .size(52.dp)
             .clip(CircleShape)
             .background(if (pressed) theme.accentColor.copy(alpha = 0.28f) else Color.Transparent)
             .pointerInput(Unit) {
@@ -606,6 +693,6 @@ private fun ArrowButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = description, tint = theme.keyTextColor, modifier = Modifier.size(38.dp))
+        Icon(icon, contentDescription = description, tint = theme.keyTextColor, modifier = Modifier.size(36.dp))
     }
 }

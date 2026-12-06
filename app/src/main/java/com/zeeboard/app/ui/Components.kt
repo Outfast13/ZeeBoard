@@ -63,7 +63,7 @@ import kotlin.math.abs
 
 // ───────────────────────────── Undo / snackbar helper ─────────────────────────────
 
-/** Shows a Mihon-style snackbar; if [undo] is provided an "Undo" action restores the deleted rows. */
+/** Shows an Undo snackbar; if [undo] is provided an "Undo" action restores the deleted rows. */
 class UndoHost(
     private val scope: CoroutineScope,
     private val snackbar: SnackbarHostState
@@ -86,7 +86,7 @@ class UndoHost(
 private val iconCache = LruCache<String, ImageBitmap>(96)
 
 /**
- * Shows the real launcher icon of the app the text was typed in (like a Mihon cover thumbnail).
+ * Shows the real launcher icon of the app the text was typed in (as a list thumbnail).
  * Falls back to a colored letter tile when the package is not visible or not installed.
  */
 @Composable
@@ -143,7 +143,7 @@ fun AppIconAvatar(
 
 // ───────────────────────────── List chrome ─────────────────────────────
 
-/** Rounded list card with long-press selection, as used by Mihon's library/history lists. */
+/** Rounded list card with long-press selection, for the history, vault and clipboard lists. */
 @Composable
 fun SelectableCard(
     selected: Boolean,

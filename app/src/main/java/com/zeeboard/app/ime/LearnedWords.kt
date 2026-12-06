@@ -10,6 +10,7 @@ import java.io.File
  */
 class LearnedWords(private val file: File) {
     private val counts = HashMap<String, Int>()
+    private val bigrams = HashMap<String, Int>() // "previous next" -> count
     private var dirty = false
     private var unsavedLearns = 0
 
@@ -25,9 +26,14 @@ class LearnedWords(private val file: File) {
             if (file.exists()) {
                 file.forEachLine { line ->
                     val parts = line.split('\t')
-                    val word = parts.getOrNull(0).orEmpty()
-                    val count = parts.getOrNull(1)?.toIntOrNull() ?: 1
-                    if (word.length >= 2) counts[word] = count
+                    if (parts.getOrNull(0) == "B") {
+                        val pair = parts.getOrNull(1).orEmpty()
+                        if (pair.contains(' ')) bigrams[pair] = parts.getOrNull(2)?.toIntOrNull() ?: 1
+                    } else {
+                        val word = parts.getOrNull(0).orEmpty()
+                        val count = parts.getOrNull(1)?.toIntOrNull() ?: 1
+                        if (word.length >= 2) counts[word] = count
+                    }
                 }
             }
         }
@@ -49,6 +55,38 @@ class LearnedWords(private val file: File) {
     }
 
     @Synchronized
+    fun learnBigram(previous: String, next: String) {
+        if (previous.length < 2 || next.length < 2) return
+        val key = "$previous $next"
+        bigrams[key] = (bigrams[key] ?: 0) + 1
+        if (bigrams.size > MAX_WORDS * 2) {
+            bigrams.entries.minByOrNull { it.value }?.key?.let { if (it != key) bigrams.remove(it) }
+        }
+        dirty = true
+    }
+
+    /** Words that most often followed [previous] in your own typing. */
+    @Synchronized
+    fun nextWords(previous: String, limit: Int): List<String> {
+        val prefix = "$previous "
+        return bigrams.entries
+            .filter { it.key.startsWith(prefix) }
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key.substring(prefix.length) }
+    }
+
+    /** Adds or overwrites a word (custom dictionary editor). */
+    @Synchronized
+    fun put(word: String, count: Int = 5) {
+        if (word.length < 2 || word.length > 32) return
+        counts[word] = count
+        dirty = true
+        _size.value = counts.size
+        saveLocked()
+    }
+
+    @Synchronized
     fun forget(word: String) {
         if (counts.remove(word) != null) {
             dirty = true
@@ -60,6 +98,7 @@ class LearnedWords(private val file: File) {
     fun clear(): Map<String, Int> {
         val previous = HashMap(counts)
         counts.clear()
+        bigrams.clear()
         dirty = true
         _size.value = 0
         saveLocked()
@@ -87,6 +126,7 @@ class LearnedWords(private val file: File) {
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.bufferedWriter().use { out ->
                 counts.forEach { (w, c) -> out.write("$w\t$c\n") }
+                bigrams.forEach { (pair, c) -> out.write("B\t$pair\t$c\n") }
             }
             if (!tmp.renameTo(file)) {
                 file.delete()
