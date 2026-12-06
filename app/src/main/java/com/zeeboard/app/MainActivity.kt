@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -232,6 +233,8 @@ private fun ZeeboardCompanionScreen(
         selectedTab = tab
     }
 
+    // Back unwinds selection, then search, then returns to the home tab (History).
+    // Only Back on the home tab itself leaves the app.
     BackHandler(enabled = inSelection || searchActive || selectedTab != TAB_HISTORY) {
         when {
             inSelection -> vm.clearSelection()
@@ -635,8 +638,9 @@ private fun SelectionTopBar(
     )
 }
 
+// NavigationBarItem is a RowScope extension, so this helper must be one too.
 @Composable
-private fun NavItem(
+private fun RowScope.NavItem(
     selected: Boolean,
     label: String,
     count: Int,
