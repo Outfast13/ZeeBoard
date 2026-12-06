@@ -126,17 +126,18 @@ private enum class ImeStatus { NOT_ENABLED, NOT_ACTIVE, ACTIVE }
 
 class MainActivity : ComponentActivity() {
     private val viewModel: CompanionViewModel by viewModels()
-    private var requestedTab by mutableIntStateOf(-1)
+    private val requestedTabState = mutableIntStateOf(-1)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        requestedTab = intent.getIntExtra("tab", -1)
+        setIntent(intent)
+        requestedTabState.intValue = intent.getIntExtra("tab", -1)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as ZeeboardApp
-        requestedTab = intent?.getIntExtra("tab", -1) ?: -1
+        requestedTabState.intValue = intent?.getIntExtra("tab", -1) ?: -1
         setContent {
             val appSettings by app.settingsStore.flow.collectAsStateWithLifecycle(initialValue = KeyboardSettings())
             val dark = when (appSettings.appThemeMode) {
@@ -159,8 +160,8 @@ class MainActivity : ComponentActivity() {
                     app = app,
                     vm = viewModel,
                     appSettings = appSettings,
-                    requestedTab = requestedTab,
-                    onTabConsumed = { requestedTab = -1 }
+                    requestedTab = requestedTabState.intValue,
+                    onTabConsumed = { requestedTabState.intValue = -1 }
                 )
             }
         }
@@ -261,12 +262,15 @@ private fun ZeeboardCompanionScreen(
             TAB_DELETED -> deleted.orEmpty().filter { it.id.toString() in selection }.map { it.deletedText }
             else -> clips.orEmpty().filter { it.id.toString() in selection }.map { it.text }
         }
-        copyToClipboard(context, texts.joinToString("\n\n"), "Copied ${texts.size} item(s)")
+        if (texts.isNotEmpty()) {
+            copyToClipboard(context, texts.joinToString("\n\n"), "Copied ${texts.size} item(s)")
+        }
         vm.clearSelection()
     }
 
     fun deleteSelected() {
         val chosen = selection.toList()
+        if (chosen.isEmpty()) return
         scope.launch {
             val undo = when (selectedTab) {
                 TAB_HISTORY -> vm.deleteSessions(chosen)
